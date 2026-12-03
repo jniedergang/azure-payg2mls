@@ -136,7 +136,7 @@ Interactive by default: each check prints OK, WARN, FAIL or SKIP with one line o
 - Same run directory and `state.json` as the CLI: a migration started in one can be resumed in the other.
 - Tests: handler unit tests with the fake runner, and a browser-driven end-to-end test on the bench.
 
-It gets its own short plan once the v1 end-to-end tests pass.
+Built (December 2026): `payg2mls/ui/` (`jobs.py` runs one CLI command at a time in a worker thread, its confirmations and questions answered from the page; `server.py` serves the page and a small JSON API; `index.html` is the single page, vanilla JS, no external asset). Security: 127.0.0.1 only, session token on every request (header, or `t=` for the first load and report frames, then removed from the address bar), no cookies, commands from an allow-list, report names validated inside the run directory. Tested by unit tests on the job runner and the API, a Playwright smoke test on fictional data, and a live check on the bench (environment check and assessment through the page).
 
 ## Publication
 

@@ -16,3 +16,4 @@ payg2mls = "payg2mls.cli:main"
 
 [tool.setuptools.package-data]
 payg2mls = ["inventory/*.sh"]
+"payg2mls.ui" = ["*.html"]

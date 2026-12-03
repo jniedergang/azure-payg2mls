@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>payg2mls</title>
+<style>
+:root{--ink:#1c2226;--muted:#5b656c;--line:#dfe3e6;--soft:#f5f7f8;--accent:#0b6e4f;--accent-ink:#fff;
+--ok:#0b6e4f;--ok-bg:#e3f3ec;--bad:#b42318;--bad-bg:#fdecea;--warn:#8a5300;--warn-bg:#fdf3dc;--info:#3d4f5c;--info-bg:#e9eef2}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font:14.5px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+::selection{background:#cdeadf}
+button,input{font:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2}
+header .brand{font-weight:650;color:var(--accent);font-size:16px}
+header .sub{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+header .job{margin-left:auto;font-size:13px;color:var(--muted)}
+main{display:grid;grid-template-columns:minmax(320px,420px) 1fr;min-height:calc(100vh - 53px)}
+aside{border-right:1px solid var(--line);padding:20px 22px;display:flex;flex-direction:column;gap:22px}
+section.pane{padding:20px 28px 40px;min-width:0}
+h2{font-size:15px;margin:0 0 10px;font-weight:620}
+h3{font-size:14px;margin:18px 0 8px;font-weight:620}
+.row{display:flex;gap:8px;align-items:center}
+input[type=text],input[type=date]{border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-width:0;flex:1;background:#fff}
+button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--soft)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.primary:hover{filter:brightness(1.08)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.hint{color:var(--muted);font-size:13px;margin:6px 0 0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12.5px;color:var(--muted);font-weight:600}
+tr.vm{cursor:pointer}tr.vm:hover td{background:var(--soft)}tr.vm.sel td{background:var(--ok-bg)}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{color:var(--ok);background:var(--ok-bg)}.bad{color:var(--bad);background:var(--bad-bg)}
+.warn{color:var(--warn);background:var(--warn-bg)}.info{color:var(--info);background:var(--info-bg)}
+.muted{color:var(--muted)}
+.empty{color:var(--muted);padding:28px 0}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.actions button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+form.args{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-top:10px;display:grid;gap:10px;background:var(--soft)}
+form.args label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+form.args label.check{display:flex;gap:8px;align-items:center;color:var(--ink)}
+form.args .go{display:flex;gap:8px;align-items:center}
+ol.steps{list-style:none;margin:0;padding:0;border-left:2px solid var(--line);margin-left:6px}
+ol.steps li{position:relative;padding:3px 0 12px 22px}
+ol.steps li::before{content:"";position:absolute;left:-7px;top:8px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--line)}
+ol.steps li.s-done::before{background:var(--ok);border-color:var(--ok)}
+ol.steps li.s-failed::before{background:var(--bad);border-color:var(--bad)}
+ol.steps li.s-pending::before,ol.steps li.s-undoing::before{border-color:var(--warn)}
+ol.steps li.s-undone::before{background:var(--info);border-color:var(--info)}
+.step{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+code{font:600 13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.args-line{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.err{color:var(--bad);font-size:13px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.tabs button.on{background:var(--ok-bg);border-color:var(--ok);color:var(--ok);font-weight:600}
+iframe{width:100%;height:70vh;border:1px solid var(--line);border-radius:10px;background:#fff}
+pre.log{background:#1c2226;color:#e8ecee;border-radius:10px;padding:12px 14px;max-height:260px;overflow:auto;
+font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;margin:0}
+.facts{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 4px;color:var(--muted);font-size:13px}
+.facts b{color:var(--ink);font-weight:600}
+dialog{border:0;border-radius:14px;padding:0;max-width:560px;width:calc(100% - 32px);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+dialog::backdrop{background:rgba(20,26,30,.45)}
+dialog .body{padding:22px 24px}
+dialog .q{font-size:16px;font-weight:600;margin:0 0 10px}
+dialog .detail{background:var(--soft);border-radius:8px;padding:10px 12px;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:0 0 12px;overflow-wrap:anywhere}
+dialog .detail b{font-family:system-ui,sans-serif}
+dialog .btns{display:flex;justify-content:flex-end;gap:8px;padding:14px 24px;border-top:1px solid var(--line)}
+@media (max-width:860px){main{grid-template-columns:1fr}aside{border-right:0;border-bottom:1px solid var(--line)}section.pane{padding:20px 18px 40px}}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">payg2mls</span>
+  <span class="sub" id="sub">connecting...</span>
+  <span class="job" id="jobstate" aria-live="polite"></span>
+</header>
+<main>
+  <aside>
+    <div>
+      <h2>Resource group</h2>
+      <form class="row" id="rgform"><input type="text" id="rg" placeholder="my-resource-group" autocomplete="off" aria-label="Resource group"><button class="primary">Load</button></form>
+      <p class="hint">Lists the VMs, their source image and where each migration stands.</p>
+    </div>
+    <div>
+      <h2>Environment</h2>
+      <div class="row"><button id="doctor">Run checks</button><button id="doctorReport">Last report</button></div>
+      <p class="hint">Tools, Azure session, rights on the resource group and offer terms. Fixes are offered here and applied only after you confirm.</p>
+    </div>
+    <div id="vmlist"><p class="empty">Load a resource group to see its VMs.</p></div>
+  </aside>
+  <section class="pane" id="pane">
+    <p class="empty">Select a VM, or run the environment checks.</p>
+  </section>
+</main>
+<dialog id="prompt" aria-labelledby="pq">
+  <form method="dialog">
+    <div class="body"><p class="q" id="pq"></p><div class="detail" id="pdetail" hidden></div>
+      <input type="text" id="pinput" hidden aria-label="Answer"></div>
+    <div class="btns"><button value="no" id="pno">Refuse</button><button value="yes" class="primary" id="pyes">Confirm</button></div>
+  </form>
+</dialog>
+<script>
+"use strict";
+const params = new URLSearchParams(location.search);
+if (params.get("t")) { sessionStorage.setItem("payg2mls-token", params.get("t")); history.replaceState(null, "", "/"); }
+const TOKEN = sessionStorage.getItem("payg2mls-token") || "";
+const state = { rg: "", vm: null, run: null, job: null, tab: null, action: null, promptId: null, doctorShown: false };
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v !== null && v !== undefined) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Payg2mls-Token": TOKEN, "Content-Type": "application/json" },
+                               body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+  return data;
+}
+const put = (node, ...kids) => node.replaceChildren(...kids.flat(2).filter(k => k !== null && k !== undefined && k !== false));
+const reportUrl = (vm, name) => "/report?vm=" + encodeURIComponent(vm || "") + "&name=" + encodeURIComponent(name) + "&t=" + encodeURIComponent(TOKEN);
+const STEP_CLASS = { done: "ok", failed: "bad", pending: "warn", undoing: "warn", undone: "info" };
+const VERDICT = { "rhel-payg": ["Red Hat PAYG", "warn"], "rhel-byos": ["RHEL BYOS", "info"], custom: ["Custom image", "info"], other: ["Other image", "info"] };
+
+const short = v => typeof v === "string" && v.startsWith("/subscriptions/") ? v.split("/").slice(-3).join("/") : (typeof v === "object" ? JSON.stringify(v) : String(v));
+function argLines(kind, args) {
+  return [el("div", {}, el("b", {}, kind || "")), Object.entries(args || {}).map(([k, v]) => el("div", { title: typeof v === "string" ? v : "" }, k + " = " + short(v)))];
+}
+function fmtDur(s) { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return m ? m + " min " + (s % 60) + " s" : s + " s"; }
+const when = at => at ? new Date(at) : null;
+
+async function loadVms() {
+  const box = document.getElementById("vmlist");
+  if (!state.rg) return;
+  let vms;
+  try { vms = await api("/api/vms?rg=" + encodeURIComponent(state.rg)); }
+  catch (e) { box.replaceChildren(el("p", { class: "err" }, e.message)); return; }
+  if (!vms.length) { box.replaceChildren(el("p", { class: "empty" }, "No VM in " + state.rg + ".")); return; }
+  box.replaceChildren(el("h2", {}, "VMs"), el("table", {},
+    el("tr", {}, el("th", {}, "VM"), el("th", {}, "Image"), el("th", {}, "Status")),
+    vms.map(v => {
+      const [label, cls] = VERDICT[v.verdict] || [v.verdict, "info"];
+      let status = el("span", { class: "muted" }, v.verdict === "rhel-payg" ? "not assessed" : "no Red Hat meter");
+      if (v.assessed) status = v.blockers ? el("span", { class: "pill bad" }, v.blockers + " blocker" + (v.blockers > 1 ? "s" : ""))
+                                         : el("span", { class: "pill ok" }, v.path);
+      if (v.steps_total) status = el("span", { class: "pill " + (v.steps_done === v.steps_total ? "ok" : "warn") }, "cutover " + v.steps_done + "/" + v.steps_total);
+      const id = state.rg + "/" + v.name;
+      return el("tr", { class: "vm" + (state.vm === id ? " sel" : ""), tabindex: 0, onclick: () => selectVm(id), onkeydown: e => { if (e.key === "Enter") selectVm(id); } },
+        el("td", {}, el("b", {}, v.name), el("div", { class: "muted" }, (v.size || "") + (v.power ? ", " + v.power.replace("VM ", "") : ""))),
+        el("td", {}, el("span", { class: "pill " + cls }, label)), el("td", {}, status));
+    })));
+}
+
+function selectVm(id) { state.vm = id; state.tab = null; state.action = null; state.doctorShown = false; loadVms(); refreshRun(true); }
+
+const ACTIONS = {
+  assess: { label: "Assess", fields: [] },
+  "create-target": { label: "Create target", fields: [["name", "Target name (default: <source>-mls)"], ["park-ip", "Parking private IP"], ["adopt", "Or adopt an existing MLS VM (name)"], ["register-script", "Registration script (path on this machine)"]] },
+  compare: { label: "Compare", fields: [] },
+  prepare: { label: "Prepare", fields: [] },
+  cutover: { label: "Cut over", fields: [["services", "Application units, comma-separated"], ["park-ip", "Parking IP for the source (direct-IP path)"], ["check", "Health check: http(s) URL or tcp:host:port"], ["probe-vm", "Probe VM (runs the check)"]], noCheck: true },
+  rollback: { label: "Roll back", fields: [["check", "Health check against the source"], ["probe-vm", "Probe VM"]] },
+  billing: { label: "Billing", fields: [["since", "Since (YYYY-MM-DD)", "date"]] },
+  "retire-source": { label: "Retire source", fields: [] },
+};
+
+function actionForm(cmd) {
+  const a = ACTIONS[cmd];
+  const inputs = {};
+  const f = el("form", { class: "args", onsubmit: async e => {
+    e.preventDefault();
+    const argv = [cmd, "--vm", state.vm];
+    for (const [k, inp] of Object.entries(inputs)) {
+      if (inp.type === "checkbox") { if (inp.checked) argv.push("--" + k); }
+      else if (inp.value.trim()) argv.push("--" + k, inp.value.trim());
+    }
+    await startJob(argv);
+  } });
+  for (const [k, label, type] of a.fields) {
+    inputs[k] = el("input", { type: type || "text", name: k, autocomplete: "off" });
+    f.append(el("label", {}, label, inputs[k]));
+  }
+  if (a.noCheck) { inputs["no-check"] = el("input", { type: "checkbox" }); f.append(el("label", { class: "check" }, inputs["no-check"], "No health check (not recommended)")); }
+  f.append(el("div", { class: "go" }, el("button", { class: "primary" }, "Start " + a.label.toLowerCase()),
+    el("span", { class: "hint" }, "Every Azure change asks for your confirmation.")));
+  return f;
+}
+
+async function startJob(argv) {
+  try { state.job = await api("/api/jobs", { argv }); pollJob(); }
+  catch (e) { alert(e.message); }
+}
+
+function stepsView(run) {
+  const names = run.plan.length ? run.plan.map(p => p.name) : Object.keys(run.steps);
+  if (!names.length) return el("p", { class: "muted" }, "No cutover recorded yet.");
+  const byName = Object.fromEntries(run.plan.map(p => [p.name, p]));
+  let prev = null;
+  const items = names.map(n => {
+    const s = run.steps[n] || {}; const p = byName[n] || {};
+    const status = s.status || "planned"; const t = when(s.at);
+    let time = t ? t.toISOString().slice(11, 19) + " UTC" : "";
+    if (t && prev) time += ", +" + fmtDur((t - prev) / 1000);
+    if (t) prev = t;
+    const args = s.args || p.args || {};
+    return el("li", { class: "s-" + status },
+      el("div", { class: "step" }, el("code", {}, n), el("span", { class: "pill " + (STEP_CLASS[status] || "info") }, status),
+        el("span", { class: "muted" }, s.kind || p.kind || ""), el("span", { class: "muted" }, time)),
+      Object.keys(args).length ? el("div", { class: "args-line" }, Object.entries(args).map(([k, v]) => k + "=" + short(v)).join("  ")) : null,
+      s.error ? el("div", { class: "err" }, s.error) : null);
+  });
+  const stop = when((run.steps["stop-source"] || {}).at), health = when((run.steps["health"] || {}).at);
+  const est = stop && health && health > stop ? el("p", { class: "hint" }, "Service interruption, estimated from the source stop to the passing health check: " + fmtDur((health - stop) / 1000)) : null;
+  return [el("ol", { class: "steps" }, items), est];
+}
+
+async function refreshRun(rebuild) {
+  if (!state.vm) return;
+  let run;
+  try { run = await api("/api/run?vm=" + encodeURIComponent(state.vm)); } catch (e) { return; }
+  const changed = JSON.stringify(run) !== JSON.stringify(state.run);
+  state.run = run;
+  if (!rebuild && !changed) return;
+  const pane = document.getElementById("pane");
+  const a = run.assessment;
+  const facts = a ? el("div", { class: "facts" }, el("span", {}, "Path ", el("b", {}, a.path)), el("span", {}, "Target offer ", el("b", {}, a.mls_offer || "")),
+    el("span", {}, "Estimated downtime ", el("b", {}, "about " + a.estimate_s + " s")), el("span", {}, "Blockers ", el("b", {}, (a.blockers || []).length)),
+    run.target ? el("span", {}, "Target ", el("b", {}, run.target.name)) : null) : el("p", { class: "hint" }, "Not assessed yet: start with Assess.");
+  const actions = el("div", { class: "actions" }, Object.entries(ACTIONS).map(([cmd, x]) =>
+    el("button", { class: state.action === cmd ? "on" : "", onclick: () => { state.action = state.action === cmd ? null : cmd; refreshRun(true); } }, x.label)));
+  const tabs = run.reports.length ? el("div", {}, el("h3", {}, "Reports"),
+    el("div", { class: "tabs" }, run.reports.map(r => el("button", { class: (state.tab || run.reports[0]) === r ? "on" : "", onclick: () => { state.tab = r; refreshRun(true); } }, r))),
+    el("iframe", { src: reportUrl(state.vm, state.tab || run.reports[0]), title: "Report" })) : null;
+  put(pane, el("h2", {}, state.vm.split("/")[1]), facts, el("h3", {}, "Actions"), actions,
+    state.action ? actionForm(state.action) : null, el("h3", {}, "Cutover steps"), stepsView(run), jobView(), tabs);
+}
+
+function jobView() {
+  const j = state.job;
+  if (!j) return null;
+  const label = j.status === "running" ? (j.prompt ? "waiting for your answer" : "running") : j.status + " (exit " + j.rc + ")";
+  return el("div", { id: "jobbox" }, el("h3", {}, "Command ", el("code", {}, j.argv.slice(0, j.argv.indexOf("--run-dir") > 0 ? j.argv.indexOf("--run-dir") : undefined).join(" ")), " ",
+    el("span", { class: "pill " + (j.status === "done" ? "ok" : j.status === "failed" ? "bad" : "warn") }, label)),
+    el("pre", { class: "log", id: "log" }, (j.log || []).join("") || "..."));
+}
+
+let polling = false;
+async function pollJob() {
+  if (polling) return; polling = true;
+  try {
+    for (;;) {
+      const j = await api("/api/job"); state.job = j;
+      const hdr = document.getElementById("jobstate");
+      hdr.textContent = j ? (j.status === "running" ? (j.prompt ? "Waiting for your confirmation" : "Running " + j.argv[0]) : "Last command " + j.status) : "";
+      const box = document.getElementById("jobbox");
+      if (box) box.replaceWith(jobView()); else if (state.vm) refreshRun(true);
+      const log = document.getElementById("log"); if (log) log.scrollTop = log.scrollHeight;
+      if (j && j.prompt && j.prompt.id !== state.promptId) showPrompt(j.prompt);
+      if (!j || j.status !== "running") break;
+      if (state.vm) refreshRun(false);
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (state.vm) refreshRun(true);
+    loadVms();
+    if (state.job && state.job.argv[0] === "doctor") showDoctor();
+  } finally { polling = false; }
+}
+
+function showPrompt(p) {
+  state.promptId = p.id;
+  const d = document.getElementById("prompt");
+  document.getElementById("pq").textContent = p.text;
+  const detail = document.getElementById("pdetail"); const inp = document.getElementById("pinput");
+  const m = /step (\S+) \(/.exec(p.text);
+  const planned = m && state.run ? state.run.plan.find(x => x.name === m[1]) : null;
+  detail.hidden = !planned;
+  if (planned) put(detail, p.text.startsWith("Undo") ? argLines(planned.undo_kind, planned.undo_args) : argLines(planned.kind, planned.args));
+  inp.hidden = p.kind !== "ask"; inp.value = "";
+  document.getElementById("pyes").textContent = p.kind === "ask" ? "Send" : "Confirm";
+  document.getElementById("pno").textContent = p.kind === "ask" ? "Skip" : "Refuse";
+  d.returnValue = "";
+  d.onclose = async () => {
+    const yes = d.returnValue === "yes";
+    try { await api("/api/answer", { id: p.id, value: p.kind === "ask" ? (yes ? inp.value : "") : yes }); } catch (e) { /* stale prompt */ }
+  };
+  d.showModal();
+  (p.kind === "ask" ? inp : document.getElementById("pyes")).focus();
+}
+
+function showDoctor() {
+  state.vm = null; state.doctorShown = true; loadVms();
+  put(document.getElementById("pane"), el("h2", {}, "Environment check"), jobView(),
+    el("iframe", { src: reportUrl("", "doctor") + "&_=" + Date.now(), title: "Environment report" }));
+}
+
+document.getElementById("rgform").addEventListener("submit", e => { e.preventDefault(); state.rg = document.getElementById("rg").value.trim(); loadVms(); });
+document.getElementById("doctor").addEventListener("click", () => {
+  const argv = ["doctor"]; if (state.vm) argv.push("--vm", state.vm); else if (state.rg) argv.push("--rg", state.rg);
+  state.vm = null; document.getElementById("pane").replaceChildren(el("h2", {}, "Environment check"), el("div", { id: "jobbox" }));
+  startJob(argv);
+});
+document.getElementById("doctorReport").addEventListener("click", showDoctor);
+api("/api/session").then(s => { document.getElementById("sub").textContent = "Subscription " + s.subscription; })
+  .catch(e => { document.getElementById("sub").textContent = e.message; });
+api("/api/job").then(j => { if (j) { state.job = j; if (j.status === "running") pollJob(); } });
+</script>
+</body>
+</html>

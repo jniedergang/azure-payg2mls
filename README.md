@@ -23,6 +23,8 @@ Not an official SUSE product.
 7. Undo if needed: `payg2mls rollback --vm my-rg/my-vm --check http://10.0.0.50/health --probe-vm my-client-vm`
 8. After validation: `payg2mls retire-source --vm my-rg/my-vm`, then a day or two later `payg2mls billing --vm my-rg/my-vm --since <date>`
 
+Prefer a browser? `payg2mls ui` opens the same steps in a local web assistant (see [Web assistant](#web-assistant)).
+
 Add `--dry-run` to any command to print the Azure calls without running them; a dry run writes nothing to Azure and leaves the run state untouched.
 
 ## How it works
@@ -31,6 +33,7 @@ Each command works in a private run directory `runs/<subscription>/<resource-gro
 
 | Command | Effect | Writes to Azure |
 |---|---|---|
+| `ui` | Local web assistant on 127.0.0.1: environment check, resource group view, every command above with its confirmations in the page, reports in place | Same as the command you start from the page |
 | `doctor` | Checks Python, `az`, login, subscription, resource providers, effective rights per command, MLS offer terms and run-command; interactive fixes after confirmation (`--non-interactive` for scripts); `doctor.html`/`.json` | Only the fixes you confirm (login, subscription, provider registration); never accepts the offer terms |
 | `assess` | Azure facts and guest inventory, `assess.html`/`.json`: verdict, blockers, cutover path, NSG/ASG, estimated downtime | Staging storage account only, after confirmation |
 | `create-target` | MLS VM with the same size, zone, subnet, NIC security group, application security groups and accelerated networking, on a parking IP, then the registration script; or `--adopt` an existing one (differences reported) | Yes, confirmed |
@@ -90,6 +93,20 @@ Every command writes a self-contained HTML page (no external assets, opens offli
 | [![Doctor report](docs/images/report-doctor.png)](docs/images/report-doctor.png) | |
 
 ARM IDs are shortened to the resource name; hover to see the full ID. Raw sections are collapsed.
+
+## Web assistant
+
+`payg2mls ui` starts a local web server on 127.0.0.1 (port 8765 by default) and opens it in the browser. It runs the very same commands as the CLI, on the same run directory: a migration started in one can be resumed in the other.
+
+- Environment check with its fixes, resource group view (source image, assessment, cutover progress per VM).
+- Per-VM actions with their options; every Azure change asks for confirmation in a dialog that shows the step and its arguments.
+- Cutover steps with status and timing, the estimated service interruption, the reports in place, the live output of the running command.
+
+The URL carries a random session token: keep it private. Nothing listens beyond the local machine; in Azure Cloud Shell, use Web preview on the port. One command runs at a time.
+
+| Migration of a VM | Confirming a step |
+|---|---|
+| [![Web assistant](docs/images/ui-vm.png)](docs/images/ui-vm.png) | [![Confirmation dialog](docs/images/ui-confirm.png)](docs/images/ui-confirm.png) |
 
 ## What it does not do (v1)
 

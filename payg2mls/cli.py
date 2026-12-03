@@ -81,6 +81,11 @@ def _parser():
     d.add_argument("--run-dir", default="runs")
     d.add_argument("--non-interactive", action="store_true", help="never prompt, never fix anything")
     d.add_argument("--json", action="store_true", help="machine-readable output")
+    u = sub.add_parser("ui", help="local web assistant on 127.0.0.1 (same run directory as the CLI)")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--run-dir", default="runs")
+    u.add_argument("--subscription")
+    u.add_argument("--no-browser", action="store_true", help="print the URL without opening a browser")
     return p
 
 
@@ -101,6 +106,8 @@ def main(argv=None, az_factory=None, confirm=None, ask=None, login=None):
     args = _parser().parse_args(argv)
     if args.cmd == "doctor":
         return cmd_doctor(args, az_factory, ask, login)
+    if args.cmd == "ui":
+        return cmd_ui(args)
     if "/" not in args.vm:
         print("--vm must be RESOURCE_GROUP/NAME", file=sys.stderr)
         return 2
@@ -162,6 +169,26 @@ def cmd_doctor(args, az_factory, ask=None, login=None):
     _out(args, {"summary": card, "checks": [dataclasses.asdict(c) for c in checks],
                 "commands": {k: o for k, (o, _) in usable.items()}, "report": str(h)}, text)
     return 1 if any(c.status == "fail" for c in checks) else 0
+
+
+def cmd_ui(args):
+    from payg2mls.ui.server import make_server
+    import webbrowser
+    srv, token = make_server(args.run_dir, lambda sub: Az(subscription=sub, echo=lambda m: print(m, file=sys.stderr)),
+                             lambda argv, confirm, ask: main(argv, confirm=confirm, ask=ask),
+                             port=args.port, subscription=args.subscription)
+    url = "http://127.0.0.1:%d/?t=%s" % (srv.server_address[1], token)
+    print("payg2mls web assistant: %s\nKeep this URL private (it carries the session token). Ctrl-C to stop." % url,
+          file=sys.stderr)
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
 
 
 def _sigterm(signum, frame):

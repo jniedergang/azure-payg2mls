@@ -58,3 +58,4 @@ Not covered by the bench yet: `create-target` from the catalogue image (needs th
 - An Application Gateway created with both a public and a private front end puts its default listener on the public one; the bench moves it to the private front end. While its backends are down it answers 502 pages, so the probe judges by status code, not by body.
 - When the health check failed (unreachable front end), the cutover stopped and the rollback restored the source, as designed.
 - `payg2mls doctor --vm <rg>/<source>` run against the bench (2026-12-03): rights all allowed for a Contributor scoped to the resource group, offer terms unreadable for that account (so `create-target` from the catalogue reported as unavailable, as it really is there), deallocated source reported with the `az vm start` fix.
+- `payg2mls ui` checked live on the bench (2026-12-03): resource group view, environment check and assessment of the source through the page, same results and reports as the CLI.
