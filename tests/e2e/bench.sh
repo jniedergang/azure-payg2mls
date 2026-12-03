@@ -7,7 +7,7 @@
 #   RG=<rg> tests/e2e/bench.sh appgw        clients use an Application Gateway (created, then removed)
 #   RG=<rg> tests/e2e/bench.sh setup-multi  source with two NICs and three IP configurations (MSRC), client if missing
 #   RG=<rg> tests/e2e/bench.sh multi        direct-IP cutover and rollback of MSRC, every address checked
-#   RG=<rg> tests/e2e/bench.sh add-nic-a    resize MSRC to D4s_v5 and add a third NIC whose name sorts before the second one
+#   RG=<rg> tests/e2e/bench.sh add-nic-a    resize MSRC to D8s_v5 and add a third NIC whose name sorts before the second one
 #                                           (Azure order differs from name order), then run multi with ORDER=1
 #   RG=<rg> tests/e2e/bench.sh cleanup      delete what setup and the scenarios created
 #
@@ -235,10 +235,10 @@ PY
     say "after rollback: $(every_ip)"
     ;;
   add-nic-a)
-    az network nic create -g "$RG" -l "$LOC" -n "$MSRC-a-nic" --vnet-name "$VNET" --subnet "$SNET2" --private-ip-address 10.0.2.80 \
-      --accelerated-networking true --tags $TAG -o none
+    az network nic show -g "$RG" -n "$MSRC-a-nic" -o none 2>/dev/null || az network nic create -g "$RG" -l "$LOC" -n "$MSRC-a-nic" \
+      --vnet-name "$VNET" --subnet "$SNET2" --private-ip-address 10.0.2.80 --accelerated-networking true --tags $TAG -o none
     az vm deallocate -g "$RG" -n "$MSRC" -o none
-    az vm resize -g "$RG" -n "$MSRC" --size Standard_D4s_v5 -o none
+    az vm resize -g "$RG" -n "$MSRC" --size Standard_D8s_v5 -o none  # D2s_v5 and D4s_v5 allow 2 NICs only
     az vm nic add -g "$RG" --vm-name "$MSRC" --nics "$MSRC-a-nic" -o none
     az vm start -g "$RG" -n "$MSRC" -o none
     guest "$MSRC" "$(cat "$HERE/docs/examples/guest-multi-ip.sh")"
