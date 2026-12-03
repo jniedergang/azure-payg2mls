@@ -13,6 +13,7 @@ Not an official SUSE product.
 2. Install: `pip install git+https://github.com/jniedergang/azure-payg2mls`, then check the environment:
    `payg2mls doctor --vm my-rg/my-vm`
    (tools, Azure session, subscription, resource providers, rights on every resource group involved, offer terms, run-command; offers to fix what it can, and tells who to ask for the rest)
+   No internet access on this host? Take the single-file `payg2mls-<version>.pyz` from the [releases](https://github.com/jniedergang/azure-payg2mls/releases) and run it with `python3`: see [docs/offline-install.md](docs/offline-install.md).
 3. Assess: `payg2mls assess --vm my-rg/my-vm`, then open `runs/<subscription>/my-rg/my-vm/assess.html`
    (no change to the VM configuration; it runs a read-only inventory script inside the guest through `run-command`, which may install `tar`)
 4. Build the target: `payg2mls create-target --vm my-rg/my-vm --park-ip 10.0.0.41 --register-script ./register.sh`
@@ -124,6 +125,7 @@ Azure gives only the primary address of each NIC by DHCP. Secondary IP configura
 
 - [docs/azure-behaviours.md](docs/azure-behaviours.md): Azure behaviours that shape the procedure, with the exact error messages
 - [docs/e2e.md](docs/e2e.md): end-to-end test bench and measured downtimes
+- [docs/offline-install.md](docs/offline-install.md): installation on a host without internet access, proxy, endpoints to open, building a release
 - [docs/design.md](docs/design.md): design and scope
 
 ## Tests
@@ -133,6 +135,8 @@ python3 -m unittest discover -s tests -t .
 ```
 
 Unit tests replay recorded `az` responses through a fake runner; no Azure access is needed. The end-to-end scenarios (`tests/e2e/bench.sh`) need an Azure resource group and cost a few euros per run.
+
+Release files: `scripts/release.sh` builds them, `tests/test_release.sh` installs and runs them in containers without network.
 
 ## License
 
