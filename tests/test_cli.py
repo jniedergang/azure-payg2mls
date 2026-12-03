@@ -308,11 +308,31 @@ class StagingConfirmationTest(unittest.TestCase):
         for fname, content in (("os-release", "SUSE"), ("version-id", "9.6"), ("packages", ""),
                                ("units-enabled", ""), ("users", ""), ("groups", ""), ("fstab", "")):
             (fake_inv_dir / fname).write_text(content)
-        with mock.patch("payg2mls.inventory.collect", return_value=fake_inv_dir):
+        repo_ok = {"status": "ok", "findings": [], "repos": [], "registration": []}
+        with mock.patch("payg2mls.inventory.collect", return_value=fake_inv_dir), \
+                mock.patch("payg2mls.repos.check", return_value=repo_ok):
             rc = cli.main(["assess", "--vm", "rg/app1", "--run-dir", run_dir, "--subscription", "s", "--yes"],
                           az_factory=az_factory(runner))
         self.assertEqual(rc, 0)
         self.assertTrue([c for c in runner.calls if "storage" in c and "account" in c and "create" in c])
+
+    def test_assess_reports_repository_findings_as_warnings(self):
+        run_dir = tempfile.mkdtemp()
+        runner = FakeRunner([ok("vm show", self.VM), ok("network nic show", self.NIC), ok("application-gateway list", []),
+                             ok("storage account list", [{"name": "payg2mlsx", "tags": {"purpose": "payg2mls"}}]),
+                             ok("storage account keys list", [{"value": "K"}]), ok("storage container create", {})])
+        fake_inv_dir = Path(tempfile.mkdtemp())
+        for fname, content in (("os-release", "SUSE"), ("version-id", "9.6"), ("packages", ""),
+                               ("units-enabled", ""), ("users", ""), ("groups", ""), ("fstab", "")):
+            (fake_inv_dir / fname).write_text(content)
+        out = "version 9.6\nrepo rhel-9-baseos ok rhui.example\n"
+        with mock.patch("payg2mls.inventory.collect", return_value=fake_inv_dir), \
+                mock.patch("payg2mls.guest.Guest.run", return_value=out):
+            cli.main(["assess", "--vm", "rg/app1", "--run-dir", run_dir, "--subscription", "s", "--yes"],
+                     az_factory=az_factory(runner))
+        a = json.loads(next(Path(run_dir).rglob("state.json")).read_text())["data"]["assessment"]
+        self.assertTrue(any(w.startswith("Repositories: no SUSE Liberty Linux / MLS repository for EL9") for w in a["warnings"]))
+        self.assertTrue(any("not registered" in w for w in a["warnings"]))
 
 
 class ErrorMaskingTest(unittest.TestCase):

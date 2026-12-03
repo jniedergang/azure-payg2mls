@@ -61,6 +61,10 @@ Global options: `--subscription`, `--run-dir`, `--yes`, `--dry-run` (prints ever
 - Blockers: Pacemaker detected (packages or running cluster), unsupported EL version, data on OS disk without a plan, backend pool membership that cannot be reproduced on the target NIC. A source that is not a Red Hat PAYG image is reported (no meter to stop) but not blocked.
 - Estimated downtime: front-end path (pool switch, seconds) or direct IP path (IP move plus reboot, about 2 to 3 minutes), plus the application stop/start time declared by the user.
 
+## Repository check
+
+`assess` and `doctor --vm` run a read-only check in the source (`payg2mls/repos.py`): enabled repositories and whether each one answers (`dnf makecache` per repository, so SUSE Manager tokens and proxies are exercised as they really are), whether one of them is a SUSE Liberty Linux / MLS repository for the source EL version, the registration (SUSE Manager agent and channel file, or SUSEConnect), and which packages added on the source no enabled repository provides. The source is already converted and sits in the subnet the target uses (path B even keeps its NIC, IP and NSG): what it reaches now, the new system will reach. Findings are warnings: the billing stops without repositories, but the new system could not be prepared nor patched.
+
 ## Cutover
 
 Two paths, chosen from the assessment:

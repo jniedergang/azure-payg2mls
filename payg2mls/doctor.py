@@ -9,6 +9,7 @@ import sys
 from dataclasses import dataclass, field
 
 from payg2mls.azure import Az, AzError
+from payg2mls import repos
 from payg2mls.guest import Guest, GuestError
 
 PROVIDERS = ("Microsoft.Compute", "Microsoft.Network", "Microsoft.Storage",
@@ -317,6 +318,28 @@ class Doctor:
         ok = "payg2mls-doctor-ok" in out
         self._add(Check("guest", "ok" if ok else "fail", title, "run-command works" if ok else "unexpected output",
                         blocks=[] if ok else ["assess", "compare", "prepare"]))
+        if ok:
+            self._check_repos()
+
+    def _check_repos(self):
+        title = "SUSE repositories seen from %s" % self.vm
+        self.out("        checking the repositories and the registration in the guest (read only, up to a few minutes)...")
+        try:
+            r = repos.parse(Guest(self.az, self.rg).run(self.vm, repos.script([])))
+        except (AzError, GuestError) as e:
+            self._add(Check("repos", "warn", title, "the check could not run (%s)" % str(e)[:200]))
+            return
+        try:
+            major = int((r["version"] or "").split(".")[0])
+        except ValueError:
+            major = None
+        r = repos.evaluate(r, major)
+        detail = "%d repositories answer, registration: %s" % (sum(x["ok"] for x in r["repos"]),
+                                                              "; ".join(r["registration"]) or "none")
+        fix = "" if r["status"] == "ok" else "\n".join(r["findings"] + [
+            "Register the system with SUSE Manager (or RMT/SCC) and check that the subnet reaches its repositories: "
+            "a new MLS system in this subnet will need them."])
+        self._add(Check("repos", r["status"], title, detail, fix, blocks=["prepare"] if r["status"] == "fail" else []))
 
 
 def commands(checks):

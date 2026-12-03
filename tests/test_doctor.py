@@ -37,6 +37,7 @@ VM_CALLS = [
                                                                       "loadBalancerBackendAddressPools": [{"id": NET + "loadBalancers/lb/backendAddressPools/web"}]}]}),
     ok("get-instance-view", "PowerState/running"),
     ok("run-command invoke", rc_ok("payg2mls-doctor-ok")),
+    ok("run-command invoke", rc_ok("version 9.6\nrepo susemanager:sll-9-updates-x86_64 ok suma.example\nreg suma-channels yes")),
 ]
 
 
@@ -162,6 +163,8 @@ class DoctorTest(unittest.TestCase):
         d, runner, _ = make(happy(net_perms=net) + VM_CALLS, vm="app01")
         c = by_key(d.run())
         self.assertEqual(c["guest"].status, "ok")
+        self.assertEqual(c["repos"].status, "ok")
+        self.assertIn("1 repositories answer", c["repos"].detail)
         self.assertEqual(c["rights"].status, "fail")
         self.assertIn("loadBalancers/backendAddressPools/join/action on net-rg", c["rights"].fix)
         usable = doctor.commands(d.checks)
@@ -175,6 +178,16 @@ class DoctorTest(unittest.TestCase):
         c = by_key(d.run())["guest"]
         self.assertEqual(c.status, "fail")
         self.assertIn("az vm start", c.fix)
+
+
+class DoctorReposTest(unittest.TestCase):
+    def test_unregistered_guest_warns_with_the_fix(self):
+        calls = VM_CALLS[:-1] + [ok("run-command invoke", rc_ok("version 9.6\nrepo rhel-9-baseos ok rhui.example"))]
+        d, _, _ = make(happy() + calls, vm="app01")
+        c = by_key(d.run())["repos"]
+        self.assertEqual(c.status, "warn")
+        self.assertIn("not registered", c.fix)
+        self.assertIn("Register the system", c.fix)
 
 
 class DoctorCliTest(unittest.TestCase):

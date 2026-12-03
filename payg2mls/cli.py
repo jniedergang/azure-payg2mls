@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from payg2mls import assess as assess_mod, billing, doctor, facts, health, inventory, report, retire, target
+from payg2mls import assess as assess_mod, billing, doctor, facts, health, inventory, report, repos, retire, target
 from payg2mls.azure import Az, AzError
 from payg2mls.engine import rollback as do_rollback, run_steps
 from payg2mls.guest import Guest, GuestError, Staging
@@ -263,6 +263,8 @@ def cmd_assess(args, az, run, rg, name, confirm):
     inv_dir = inventory.collect(guest, staging, name, run.dir / "inventory")
     inv = inventory.load(inv_dir)
     a = assess_mod.evaluate(f, inv, args.app_stop_start)
+    a["repos"] = _repos(guest, name, a["el_major"], inv)
+    a["warnings"] += ["Repositories: %s" % x for x in a["repos"].get("findings", [])]
     run.put("assessment", a)
     h, _ = report.write(run.dir, "assess", "Assessment of %s" % name, [
         ("Verdict", "%s, target offer %s, cutover path %s, estimated downtime %d s"
@@ -271,10 +273,22 @@ def cmd_assess(args, az, run, rg, name, confirm):
         ("Data disks", f["data_disks"] or []), ("Network", [dict(order=i, nic=n["name"], nsg=n.get("nsg_id"), accelerated_networking=n.get("accelerated_networking"), **c)
                      for i, (n, c) in enumerate(facts.layout(f["nics"]), 1)]),
         ("Application Gateway pools by IP", f["appgw_ip_pools"], "details"),
+        ("Repositories", [dict(repository=x["id"], host=x["host"], answers="yes" if x["ok"] else "no", error=x["error"])
+                          for x in a["repos"].get("repos", [])] or "none enabled"),
+        ("Registration", a["repos"].get("registration") or ["not registered"], "details"),
         ("Guest", {"os": inv["os"], "pacemaker": inv["pacemaker"]}, "details")],
         summary=_assess_card(a), meta=["resource group %s" % rg])
     _out(args, a, "Report: %s\nBlockers: %d, warnings: %d" % (h, len(a["blockers"]), len(a["warnings"])))
     return 1 if a["blockers"] else 0
+
+
+def _repos(guest, name, major, inv):
+    """Repository check in the source (read only). A failure to run it is reported, never fatal."""
+    pkgs = [p for p in inv.get("packages-added", []) if not inventory.RHEL_ONLY.match(p)]
+    try:
+        return repos.check(guest, name, major, pkgs)
+    except GuestError as e:
+        return {"status": "warn", "findings": ["the check could not run: %s" % e], "repos": [], "registration": []}
 
 
 def diff_rows(d):
