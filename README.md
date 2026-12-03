@@ -1,0 +1,71 @@
+# payg2mls
+
+Move an Azure VM deployed from a Red Hat PAYG Marketplace image to a new SUSE Multi-Linux Support (MLS) BYOS VM, blue/green, with reports, confirmed steps and rollback.
+
+The Red Hat software meter of a PAYG VM follows its source image. Converting the OS in place does not stop it, and neither does setting `SLES_BYOS`. The workload has to move to a VM deployed from the MLS catalogue image, and the source VM has to be deleted. payg2mls never changes `licenseType`.
+
+Not an official SUSE product.
+
+## Quickstart
+
+1. Requirements: Python 3.9+ and the `az` CLI, logged in (`az login`). Accept the MLS offer terms once on the subscription (needs subscription-level rights):
+   `az vm image terms accept --urn susellc:suse-mls-9-byos:gen2:latest`
+2. Install: `pip install git+https://github.com/jniedergang/payg2mls`
+3. Assess: `payg2mls assess --vm my-rg/my-vm`, then open `runs/<subscription>/my-rg/my-vm/assess.html`
+   (no change to the VM configuration; it runs a read-only inventory script inside the guest through `run-command`, which may install `tar`)
+4. Build the target: `payg2mls create-target --vm my-rg/my-vm --park-ip 10.0.0.41 --register-script ./register.sh`
+   (or `--adopt my-mls-vm` to use an MLS VM you created yourself in the same subnet)
+5. Align it: `payg2mls compare --vm my-rg/my-vm`, then `payg2mls prepare --vm my-rg/my-vm`
+6. Switch: `payg2mls cutover --vm my-rg/my-vm --services myapp --park-ip 10.0.0.40 --check http://10.0.0.50/health --probe-vm my-client-vm`
+   (`--check` is required, or `--no-check` explicitly; the probe VM must be in the same resource group and network)
+7. Undo if needed: `payg2mls rollback --vm my-rg/my-vm --check http://10.0.0.50/health --probe-vm my-client-vm`
+8. After validation: `payg2mls retire-source --vm my-rg/my-vm`, then a day or two later `payg2mls billing --vm my-rg/my-vm --since <date>`
+
+Add `--dry-run` to any command to print the Azure calls without running them; a dry run writes nothing to Azure and leaves the run state untouched.
+
+## How it works
+
+Each command works in a private run directory `runs/<subscription>/<resource-group>/<vm>/` holding `state.json`, `journal.log` and the HTML/JSON reports. The cutover plan is saved there when the cutover starts, and every step is recorded before and after it runs, so an interrupted cutover (even by Ctrl-C) can be resumed or rolled back exactly. Once cutover steps exist, `assess` and `create-target` refuse to run again unless `--force` is given.
+
+| Command | Effect | Writes to Azure |
+|---|---|---|
+| `assess` | Azure facts and guest inventory, `assess.html`/`.json`: verdict, blockers, cutover path, NSG/ASG, estimated downtime | Staging storage account only, after confirmation |
+| `create-target` | MLS VM with the same size, zone, subnet, NIC security group, application security groups and accelerated networking, on a parking IP, then the registration script; or `--adopt` an existing one (differences reported) | Yes, confirmed |
+| `compare` | Inventories source and target, `compare.html`/`.json` | Staging only |
+| `prepare` | Replays on the target: packages added after deployment, local users and groups (same UID/GID), crontabs, sysctl, firewalld openings, enabled units, fstab entries by UUID with `nofail`. `/etc` files are listed for review, never copied | Guest only, confirmed |
+| `cutover` | Moves data disks, then the service IP (direct-IP path) or the load balancer / Application Gateway membership (front-end path), and the public IP; waits for the health check | Yes, each step confirmed |
+| `rollback` | Reverses the recorded cutover steps, then runs the health check against the source | Yes, confirmed |
+| `billing` | Cost Management rows for the resource group; tells whether a Red Hat meter is still billed for a VM | No |
+| `retire-source` | Only after a complete cutover with the source out of service: deallocates, then deletes the source VM, its OS disk and NIC | Yes, confirmed twice |
+
+Two cutover paths, chosen by `assess`:
+
+- **Front-end**: clients use a load balancer or Application Gateway. The target, services stopped, joins the backend pools before the source stops; the data disks move; the target starts and the probe picks it up; the source leaves the pools last. No IP change, no reboot. Without data disks the outage is the pool switch only.
+- **Direct IP**: clients use the VM private IP. The source gets a parking IP and the target takes the service IP. Azure reboots a VM whose private IP changes, so the target must start its services and mount its disks on its own; `prepare` makes sure of that.
+
+Measured on the end-to-end bench with one data disk: 1 to 2 minutes of client-visible outage on every path (see [docs/e2e.md](docs/e2e.md)).
+
+## What it does not do (v1)
+
+- Pacemaker clusters, including SAP HANA: detected and reported as blocking. MLS HA needs the High Availability extension subscription.
+- VMs with more than one NIC or more than one IP configuration: reported as blocking.
+- Data stored on the OS disk: detected and reported, not moved.
+- In-place OS conversion.
+
+## Documentation
+
+- [docs/azure-behaviours.md](docs/azure-behaviours.md): Azure behaviours that shape the procedure, with the exact error messages
+- [docs/e2e.md](docs/e2e.md): end-to-end test bench and measured downtimes
+- [docs/design.md](docs/design.md): design and scope
+
+## Tests
+
+```
+python3 -m unittest discover -s tests -t .
+```
+
+Unit tests replay recorded `az` responses through a fake runner; no Azure access is needed. The end-to-end scenarios (`tests/e2e/bench.sh`) need an Azure resource group and cost a few euros per run.
+
+## License
+
+Apache-2.0

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "payg2mls"
+version = "0.1.0"
+description = "Move Azure RHEL PAYG Marketplace VMs to SUSE MLS BYOS (blue/green)"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+payg2mls = "payg2mls.cli:main"
+
+[tool.setuptools.package-data]
+payg2mls = ["inventory/*.sh"]
