@@ -2,14 +2,14 @@
 
 Each behaviour below was observed on a test bench (France Central, December 2026). payg2mls encodes them; this page explains why the tool does what it does.
 
-## The Red Hat software meter follows the source image
+## The Red Hat software meter follows the OS disk
 
 A VM deployed from a Red Hat PAYG Marketplace image (`RedHat:RHEL:*`) carries a Red Hat software meter ("Virtual Machines Licenses / Red Hat Enterprise Linux"). The VM keeps `storageProfile.imageReference` `RedHat/RHEL/...` in ARM and in the instance metadata service for its whole life, whatever runs inside.
 
-- Converting the guest OS in place does not change it.
-- Swapping the OS disk (`az vm update --os-disk`) for a disk without a plan is accepted, but the VM keeps its Red Hat identity (verified 2026-12-02).
+- Converting the guest OS in place does not stop the meter.
+- Swapping the OS disk (`az vm update --os-disk`, VM deallocated) for a disk without a Marketplace plan is accepted. The VM keeps `imageReference RedHat/RHEL/...`, but **the Red Hat meter stops**: on the bench, Cost Management billed the swapped VM for the 16 minutes before the swap, then nothing, while a control RHEL PAYG VM with the same compute hours kept paying the meter (measured 2026-12-02 and 2026-12-03, disk built from an SLL BYOI VHD).
 
-The only way to stop the meter is to run the workload on another VM and delete the source. That is the blue/green path payg2mls automates.
+Two ways stop the meter, then: run the workload on another VM and delete the source (the blue/green path payg2mls automates today), or swap the OS disk of the existing VM for a disk without a plan. The second one is under verification (longer run, a disk copied from the converted RHEL disk, support statement); payg2mls will get a disk-swap mode once it is confirmed.
 
 ## `licenseType=SLES_BYOS` is ignored on a RHEL-origin VM
 

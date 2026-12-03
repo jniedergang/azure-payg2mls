@@ -2,7 +2,7 @@
 
 Move an Azure VM deployed from a Red Hat PAYG Marketplace image to a new SUSE Multi-Linux Support (MLS) BYOS VM, blue/green, with reports, confirmed steps and rollback.
 
-The Red Hat software meter of a PAYG VM follows its source image. Converting the OS in place does not stop it, and neither does setting `SLES_BYOS`. The workload has to move to a VM deployed from the MLS catalogue image, and the source VM has to be deleted. payg2mls never changes `licenseType`.
+Azure bills the Red Hat software meter of a PAYG VM for its OS disk. Converting the OS in place does not stop it, and neither does setting `SLES_BYOS`. payg2mls moves the workload to a VM deployed from the MLS catalogue image, then the source VM is deleted. Swapping the OS disk of the existing VM for a disk without a Marketplace plan also stops the meter on our bench; that path is being verified (see [docs/azure-behaviours.md](docs/azure-behaviours.md)). payg2mls never changes `licenseType`.
 
 Not an official SUSE product.
 
