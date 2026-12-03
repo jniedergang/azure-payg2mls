@@ -4,11 +4,12 @@ import dataclasses
 import json
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from payg2mls import assess as assess_mod, billing, facts, health, inventory, report, retire, target
+from payg2mls import assess as assess_mod, billing, doctor, facts, health, inventory, report, retire, target
 from payg2mls.azure import Az, AzError
 from payg2mls.engine import rollback as do_rollback, run_steps
 from payg2mls.guest import Guest, GuestError, Staging
@@ -73,6 +74,13 @@ def _parser():
     b = add("billing", "Red Hat meter still billed?")
     b.add_argument("--since", required=True)
     add("retire-source", "deallocate then delete the source VM")
+    d = sub.add_parser("doctor", help="check that everything is in place (tools, Azure session, rights, offer terms)")
+    d.add_argument("--rg", help="resource group whose rights to check")
+    d.add_argument("--vm", help="source VM as RESOURCE_GROUP/NAME: also checks its network resource groups and run-command")
+    d.add_argument("--subscription")
+    d.add_argument("--run-dir", default="runs")
+    d.add_argument("--non-interactive", action="store_true", help="never prompt, never fix anything")
+    d.add_argument("--json", action="store_true", help="machine-readable output")
     return p
 
 
@@ -89,8 +97,10 @@ def _isolate_for_dry_run(run_root, sub_id, rg, name):
     return tmp_root
 
 
-def main(argv=None, az_factory=None, confirm=None):
+def main(argv=None, az_factory=None, confirm=None, ask=None, login=None):
     args = _parser().parse_args(argv)
+    if args.cmd == "doctor":
+        return cmd_doctor(args, az_factory, ask, login)
     if "/" not in args.vm:
         print("--vm must be RESOURCE_GROUP/NAME", file=sys.stderr)
         return 2
@@ -124,6 +134,34 @@ def main(argv=None, az_factory=None, confirm=None):
             signal.signal(signal.SIGTERM, previous)
         if args.dry_run:
             shutil.rmtree(run_root, ignore_errors=True)
+
+
+def cmd_doctor(args, az_factory, ask=None, login=None):
+    if args.vm and "/" not in args.vm:
+        print("--vm must be RESOURCE_GROUP/NAME", file=sys.stderr)
+        return 2
+    rg, vm = (args.vm.split("/", 1) if args.vm else (args.rg, None))
+    args.dry_run = False
+    az = (az_factory or (lambda a: Az(subscription=a.subscription, echo=lambda m: print(m, file=sys.stderr))))(args)
+    interactive = not args.non_interactive and (ask is not None or sys.stdin.isatty())
+    login = login or (lambda: subprocess.run(["az", "login"]).returncode)
+    print("payg2mls doctor", file=sys.stderr)
+    checks = doctor.Doctor(az, rg, vm, interactive=interactive, ask=ask, login=login).run()
+    usable = doctor.commands(checks)
+    card = doctor.summary(checks)
+    run_dir = Path(args.run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    h, _ = report.write(run_dir, "doctor", "Environment check", [
+        ("Checks", [dict(status=c.status, check=c.title, detail=c.detail, fix=c.fix if c.status in ("fail", "warn") else "")
+                    for c in checks], "checks"),
+        ("Commands", [dict(command=k, available=ok_, blocked_by=why) for k, (ok_, why) in usable.items()])],
+        summary=card, meta=["resource group %s" % rg] if rg else None)
+    text = "\n%s\nAvailable: %s\nNot available: %s\nReport: %s" % (
+        card["label"], ", ".join(k for k, (o, _) in usable.items() if o) or "none",
+        ", ".join(k for k, (o, _) in usable.items() if not o) or "none", h)
+    _out(args, {"summary": card, "checks": [dataclasses.asdict(c) for c in checks],
+                "commands": {k: o for k, (o, _) in usable.items()}, "report": str(h)}, text)
+    return 1 if any(c.status == "fail" for c in checks) else 0
 
 
 def _sigterm(signum, frame):

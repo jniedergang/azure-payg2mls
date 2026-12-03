@@ -5,6 +5,7 @@ dicts or a list. The kind changes the rendering only:
 - "danger" / "warning": list of issues, emphasized; an empty list reads "No <heading>"
 - "details": collapsed by default
 - "steps": list of {step, status, at, error} rendered as a timeline with durations
+- "checks": list of {status: ok|warn|fail|skip, check, detail, fix}, the fix kept line by line
 The optional summary is a verdict card: {"status": ok|bad|warn|info, "label": str,
 "facts": [(name, value), ...], "pill": optional badge text}. The JSON file keeps the raw values.
 """
@@ -73,6 +74,12 @@ ol.steps li.ok,ol.steps li.bad,ol.steps li.warn,ol.steps li.info{background:none
 .when{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .err{margin:6px 0 0;color:var(--bad);font-size:14px}
 .total{margin:4px 0 0 0;color:var(--muted);font-variant-numeric:tabular-nums}
+ul.checks{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+ul.checks li{display:grid;grid-template-columns:64px 1fr;gap:4px 14px;padding:12px 0;border-bottom:1px solid var(--line)}
+ul.checks .pill{justify-self:start;align-self:start;margin-top:1px}
+ul.checks .what{font-weight:600}ul.checks .detail{color:var(--muted);font-weight:400}
+ul.checks pre{grid-column:2;margin:4px 0 0;padding:10px 12px;background:var(--soft);border-radius:8px;
+font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 footer{margin-top:48px;color:var(--muted);font-size:13px}
 @media (max-width:600px){main{padding:24px 16px 48px}h1{font-size:23px}.card{padding:16px}}
 @media print{details{border:0}details>summary{display:none}}
@@ -154,8 +161,25 @@ def _steps(rows):
     return "<ol class='steps'>%s</ol>%s" % ("".join(items), total)
 
 
+CHECK = {"ok": ("ok", "OK"), "warn": ("warn", "Warn"), "fail": ("bad", "Fail"), "skip": ("info", "Skip")}
+
+
+def _checks(rows):
+    e = html.escape
+    items = []
+    for r in rows:
+        cls, word = CHECK.get(r.get("status"), ("info", str(r.get("status"))))
+        detail = " <span class='detail'>%s</span>" % e(str(r["detail"])) if r.get("detail") else ""
+        fix = "<pre>%s</pre>" % e(str(r["fix"])) if r.get("fix") else ""
+        items.append("<li><span class='pill %s'>%s</span><div class='what'>%s%s</div>%s</li>"
+                     % (cls, word, e(str(r.get("check", ""))), detail, fix))
+    return "<ul class='checks'>%s</ul>" % "".join(items)
+
+
 def _section(heading, body, kind=None):
     e = html.escape
+    if kind == "checks":
+        return "<h2>%s</h2>%s" % (e(heading), _checks(body))
     if kind in ("danger", "warning"):
         if not body:
             return "<h2>%s</h2><p class='quiet'>No %s.</p>" % (e(heading), e(heading.lower()))

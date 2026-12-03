@@ -10,7 +10,9 @@ Not an official SUSE product.
 
 1. Requirements: Python 3.9+ and the `az` CLI, logged in (`az login`). Accept the MLS offer terms once on the subscription (needs subscription-level rights):
    `az vm image terms accept --urn susellc:suse-mls-9-byos:gen2:latest`
-2. Install: `pip install git+https://github.com/jniedergang/payg2mls`
+2. Install: `pip install git+https://github.com/jniedergang/payg2mls`, then check the environment:
+   `payg2mls doctor --vm my-rg/my-vm`
+   (tools, Azure session, subscription, resource providers, rights on every resource group involved, offer terms, run-command; offers to fix what it can, and tells who to ask for the rest)
 3. Assess: `payg2mls assess --vm my-rg/my-vm`, then open `runs/<subscription>/my-rg/my-vm/assess.html`
    (no change to the VM configuration; it runs a read-only inventory script inside the guest through `run-command`, which may install `tar`)
 4. Build the target: `payg2mls create-target --vm my-rg/my-vm --park-ip 10.0.0.41 --register-script ./register.sh`
@@ -29,6 +31,7 @@ Each command works in a private run directory `runs/<subscription>/<resource-gro
 
 | Command | Effect | Writes to Azure |
 |---|---|---|
+| `doctor` | Checks Python, `az`, login, subscription, resource providers, effective rights per command, MLS offer terms and run-command; interactive fixes after confirmation (`--non-interactive` for scripts); `doctor.html`/`.json` | Only the fixes you confirm (login, subscription, provider registration); never accepts the offer terms |
 | `assess` | Azure facts and guest inventory, `assess.html`/`.json`: verdict, blockers, cutover path, NSG/ASG, estimated downtime | Staging storage account only, after confirmation |
 | `create-target` | MLS VM with the same size, zone, subnet, NIC security group, application security groups and accelerated networking, on a parking IP, then the registration script; or `--adopt` an existing one (differences reported) | Yes, confirmed |
 | `compare` | Inventories source and target, `compare.html`/`.json` | Staging only |
@@ -47,7 +50,8 @@ Measured on the end-to-end bench with one data disk: 1 to 2 minutes of client-vi
 
 ```mermaid
 flowchart LR
-    A[assess] --> B[create-target<br/>or --adopt]
+    Z[doctor] --> A[assess]
+    A --> B[create-target<br/>or --adopt]
     B --> C[compare]
     C --> D[prepare]
     D --> E[cutover]
@@ -82,6 +86,8 @@ Every command writes a self-contained HTML page (no external assets, opens offli
 | [![Assessment report](docs/images/report-assess.png)](docs/images/report-assess.png) | [![Blocked assessment](docs/images/report-assess-blocked.png)](docs/images/report-assess-blocked.png) |
 | **Comparison of source and target** | **Cutover timeline** |
 | [![Compare report](docs/images/report-compare.png)](docs/images/report-compare.png) | [![Cutover report](docs/images/report-cutover.png)](docs/images/report-cutover.png) |
+| **Environment check (`doctor`)** | |
+| [![Doctor report](docs/images/report-doctor.png)](docs/images/report-doctor.png) | |
 
 ARM IDs are shortened to the resource name; hover to see the full ID. Raw sections are collapsed.
 

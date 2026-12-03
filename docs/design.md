@@ -109,6 +109,23 @@ Python 3.9+ standard library only. Package `payg2mls/`:
 - Inventory tests: the existing fixture tests of the compare mode and of unowned-file detection.
 - End-to-end on a dedicated Azure resource group: RHEL PAYG source with a data disk and an HTTP application, (a) direct IP path, (b) internal Standard Load Balancer path, (c) Application Gateway path; downtime measured by a client VM; then `rollback`; then `billing` after 24 to 48 hours. Test resources are tagged and removed by a cleanup command.
 
+## Environment check: `payg2mls doctor`
+
+Most failures on a new site come from the environment, not from the tool: `az` missing or not logged in, wrong subscription, unregistered resource providers, missing rights, offer terms not accepted. `payg2mls doctor [--rg RG] [--vm RG/NAME]` checks them in order, before any migration.
+
+| Check | How (read-only) | Help when it fails |
+|---|---|---|
+| Python >= 3.9 | `sys.version_info` | install link |
+| `az` present and its version | `az version` | install link; warns on 2.91 (unreadable error bodies, read them with `az rest`) |
+| Logged in | `az account show` | offers to run `az login` |
+| Subscription | `az account list` | offers to pick another one (`az account set`) |
+| Resource providers | Compute, Network, Storage, MarketplaceOrdering, CostManagement | offers `az provider register` |
+| Effective rights (`--rg`, `--vm`) | `Microsoft.Authorization/permissions` on the resource group, compared to the actions each command needs; with `--vm`, also the network actions on the resource groups of the subnet, NSG, load balancers, Application Gateways and public IPs the VM uses | lists the commands that will fail, the missing actions, and the roles to request |
+| MLS offer terms (8, 9, 10) | `az vm image terms show` | prints the command for a subscription administrator, or suggests `create-target --adopt`; never accepts the terms itself (a contractual commitment for the subscription) |
+| Guest reachable (`--vm`) | power state, then `echo` through `run-command` | VM stopped, or VM agent not ready |
+
+Interactive by default: each check prints OK, WARN, FAIL or SKIP with one line of explanation; a failure shows its fix and offers to apply it when the tool can (login, subscription, provider registration), always after confirmation. `--non-interactive` never prompts. Exit code 0 when nothing failed, 1 otherwise. It ends with the list of commands that will work and writes `doctor.html`/`.json` in the run directory.
+
 ## Web assistant (v1.1, after the CLI is proven end to end)
 
 `payg2mls ui [--port 8765]` starts a local web assistant (standard library `http.server`, bound to 127.0.0.1, random session token in the URL) on top of the same engine as the CLI; the CLI stays the reference for automation. Usable from Azure Cloud Shell through Web preview.

@@ -54,6 +54,13 @@ class ReportTest(unittest.TestCase):
         page, _ = self._page([], summary={"status": "ok", "pill": "Done", "label": "Cutover complete"})
         self.assertIn("<span class='pill ok'>Done</span>", page)
 
+    def test_checks_keep_fix_lines(self):
+        page, _ = self._page([("Checks", [{"status": "fail", "check": "Rights", "detail": "2 commands", "fix": "line1\nline2"},
+                                          {"status": "ok", "check": "Python 3.11", "detail": "", "fix": ""}], "checks")])
+        self.assertIn("<span class='pill bad'>Fail</span>", page)
+        self.assertIn("<pre>line1\nline2</pre>", page)
+        self.assertIn("<span class='pill ok'>OK</span>", page)
+
     def test_details_are_collapsed(self):
         page, _ = self._page([("Rows", [{"a": 1}, {"a": 2}], "details")])
         self.assertIn("<details><summary>Rows <span class='count'>2</span></summary>", page)

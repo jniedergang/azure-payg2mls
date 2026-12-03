@@ -71,6 +71,26 @@ def main(out):
                                     ("Local users", 1), ("Ports on source only", 1)]},
                  meta=["resource group %s" % RG])
 
+    from payg2mls.doctor import Check, commands, summary
+    checks = [Check("python", "ok", "Python 3.11"), Check("az", "ok", "Azure CLI 2.80.0"),
+              Check("login", "ok", "Logged in", "ops@example.com"),
+              Check("subscription", "ok", "Subscription", "demo-subscription (%s)" % SUB),
+              Check("providers", "ok", "Resource providers", "all registered"),
+              Check("rights", "fail", "Rights", "2 command(s) would fail",
+                    "cutover: loadBalancers/backendAddressPools/join/action on demo-net-rg\n"
+                    "rollback: loadBalancers/backendAddressPools/join/action on demo-net-rg\n"
+                    "Ask for: Network Contributor on the network resource groups", blocks=["cutover", "rollback"]),
+              Check("terms", "warn", "MLS offer terms", "accepted for: MLS 9",
+                    "create-target from the catalogue needs them. A subscription administrator runs, once:\n"
+                    "az vm image terms accept --urn susellc:suse-mls-8-byos:gen2:latest\n"
+                    "az vm image terms accept --urn susellc:suse-mls-10-byos:gen2:latest"),
+              Check("guest", "ok", "Guest app01", "run-command works")]
+    report.write(out, "doctor", "Environment check", [
+        ("Checks", [dict(status=c.status, check=c.title, detail=c.detail, fix=c.fix if c.status in ("fail", "warn") else "")
+                    for c in checks], "checks"),
+        ("Commands", [dict(command=k, available=o, blocked_by=w) for k, (o, w) in commands(checks).items()])],
+        summary=summary(checks), meta=["resource group %s" % RG])
+
 
 if __name__ == "__main__":
     main(sys.argv[1])
