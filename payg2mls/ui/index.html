@@ -167,7 +167,7 @@ const ACTIONS = {
   "create-target": { label: "Create target", fields: [["name", "Target name (default: <source>-mls)"], ["park-ip", "Parking private IP"], ["adopt", "Or adopt an existing MLS VM (name)"], ["register-script", "Registration script (path on this machine)"]] },
   compare: { label: "Compare", fields: [] },
   prepare: { label: "Prepare", fields: [] },
-  cutover: { label: "Cut over", fields: [["services", "Application units, comma-separated"], ["park-ip", "Parking IP for the source (direct-IP path)"], ["check", "Health check: http(s) URL or tcp:host:port"], ["probe-vm", "Probe VM (runs the check)"]], noCheck: true },
+  cutover: { label: "Cut over", fields: [["services", "Application units, comma-separated"], ["park-ip", "Parking IP(s) for the source (direct-IP path), one per IP configuration, comma-separated"], ["check", "Health check: http(s) URL or tcp:host:port"], ["probe-vm", "Probe VM (runs the check)"]], noCheck: true },
   rollback: { label: "Roll back", fields: [["check", "Health check against the source"], ["probe-vm", "Probe VM"]] },
   billing: { label: "Billing", fields: [["since", "Since (YYYY-MM-DD)", "date"]] },
   "retire-source": { label: "Retire source", fields: [] },

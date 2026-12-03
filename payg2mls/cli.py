@@ -64,7 +64,8 @@ def _parser():
     for name in ("cutover", "rollback"):
         x = add(name, "%s source <-> target" % name)
         x.add_argument("--services", default="", help="comma-separated systemd units of the application")
-        x.add_argument("--park-ip", help="static IP given to the source (direct-IP path)")
+        x.add_argument("--park-ip", help="static IP given to the source (direct-IP path); with several IP configurations, "
+                       "one per configuration, comma-separated, in the order shown by assess")
         check = x.add_mutually_exclusive_group() if name == "cutover" else x
         check.add_argument("--check", type=_check_spec, help="tcp:<host>:<port> or http(s) URL"
                            + ("" if name == "cutover" else "; checked against the source after the rollback"))
@@ -267,8 +268,8 @@ def cmd_assess(args, az, run, rg, name, confirm):
         ("Verdict", "%s, target offer %s, cutover path %s, estimated downtime %d s"
          % (a["verdict"], a["mls_offer"], a["path"], a["estimate_s"]), "details"),
         ("Blockers", a["blockers"], "danger"), ("Warnings", a["warnings"], "warning"), ("VM", a["summary"]),
-        ("Data disks", f["data_disks"] or []), ("Network", [dict(nic=n["name"], nsg=n.get("nsg_id"), accelerated_networking=n.get("accelerated_networking"), **c)
-                     for n in f["nics"] for c in n["ipconfigs"]]),
+        ("Data disks", f["data_disks"] or []), ("Network", [dict(order=i, nic=n["name"], nsg=n.get("nsg_id"), accelerated_networking=n.get("accelerated_networking"), **c)
+                     for i, (n, c) in enumerate(facts.layout(f["nics"]), 1)]),
         ("Application Gateway pools by IP", f["appgw_ip_pools"], "details"),
         ("Guest", {"os": inv["os"], "pacemaker": inv["pacemaker"]}, "details")],
         summary=_assess_card(a), meta=["resource group %s" % rg])
@@ -478,6 +479,13 @@ def cmd_cutover(args, az, run, rg, name, confirm):
     if a["path"] == "direct-ip" and not park:
         print("--park-ip is required for the direct-IP path", file=sys.stderr)
         return 2
+    if a["path"] == "direct-ip":
+        need = len(facts.layout(run.get("facts")["nics"]))
+        given = len([x for x in park.split(",") if x.strip()])
+        if given != need:
+            print("--park-ip needs one address per IP configuration of the source: %d IP configurations, %d given "
+                  "(comma-separated, primary first, then by NIC and IP configuration name)" % (need, given), file=sys.stderr)
+            return 2
     run.put("services", services)
     run.put("park_ip", park)
     steps = _plan(run, services, park)
@@ -549,15 +557,16 @@ def _retire_refusal(run):
     return None
 
 
-def _plan_service_ip(run):
-    """The IP the cutover moved to the target (the recorded ip-service-target step), not
-    whatever facts say now: a later `assess --force` overwrites facts with the source's
-    current (post-cutover) state, where its NIC legitimately shows the park IP again."""
-    plan = run.get("plan") or []
-    step = next((p for p in plan if p["name"] == "ip-service-target"), None)
-    if step is None:  # legacy run recorded before the plan was persisted
-        step = run.state["steps"].get("ip-service-target")
-    return step["args"]["ip"] if step else None
+def _plan_service_ips(run):
+    """The IPs the cutover moved to the target (the recorded ip-service-target steps, one per
+    IP configuration), not whatever facts say now: a later `assess --force` overwrites facts
+    with the source's current (post-cutover) state, where its NIC legitimately shows the park IP again."""
+    is_svc = lambda n: n == "ip-service-target" or n.startswith("ip-service-target:")
+    plan = run.get("plan")
+    if plan:
+        return [p["args"]["ip"] for p in plan if is_svc(p["name"])]
+    # legacy run recorded before the plan was persisted
+    return [s["args"]["ip"] for n, s in run.state["steps"].items() if is_svc(n) and s.get("args")]
 
 
 def cmd_retire(args, az, run, rg, name, confirm):
@@ -567,8 +576,8 @@ def cmd_retire(args, az, run, rg, name, confirm):
         return 1
     a = run.get("assessment")
     # direct-IP path: the service IP moved to the target, the source must not hold it any more
-    service_ip = _plan_service_ip(run) if a["path"] == "direct-ip" else None
-    ok_ = retire.retire(az, rg, name, confirm, service_ip=service_ip)
+    service_ips = _plan_service_ips(run) if a["path"] == "direct-ip" else []
+    ok_ = retire.retire(az, rg, name, confirm, service_ip=service_ips)
     _out(args, {"ok": ok_, "vm": name}, "retired %s" % name if ok_ else "retire-source refused or incomplete for %s" % name)
     return 0 if ok_ else 1
 

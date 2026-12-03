@@ -2,35 +2,83 @@
 import shlex
 from pathlib import Path
 
+from payg2mls.facts import layout
 
-def _source_network(f):
-    """NSG id, ASG ids and accelerated networking of the source NIC (None for facts
-    recorded before they were collected)."""
-    nic = (f.get("nics") or [{}])[0]
-    asgs = ((nic.get("ipconfigs") or [{}])[0]).get("asgs") or []
-    return nic.get("nsg_id"), asgs, nic.get("accelerated_networking")
+
+def _groups(nics):
+    """Source NICs in canonical order, each with its IP configurations in canonical order."""
+    out = []
+    for nic, ipc in layout(nics or []):
+        if not out or out[-1][0] is not nic:
+            out.append((nic, []))
+        out[-1][1].append(ipc)
+    return out
+
+
+def _asg_args(ipc):
+    return ["--asgs"] + ipc["asgs"] if ipc.get("asgs") else []
 
 
 def create_target(az, guest, f, urn, name, park_ip, ssh_key, register_script):
-    nsg, asgs, accel = _source_network(f)
-    args = ["vm", "create", "-g", _rg(f["vm"]), "-n", name, "--image", urn,
-            "-l", f["location"], "--size", f["size"], "--subnet", f["subnet_id"], "--private-ip-address", park_ip,
-            "--public-ip-address", "", "--nsg", nsg or "", "--admin-username", "azureuser",
+    """Create the MLS VM with the source network layout: same NICs, subnets, NSGs, ASGs and
+    IP configurations. The primary IP configuration starts on the parking IP; the others
+    get a dynamic address until the cutover moves the source addresses over."""
+    rg = _rg(f["vm"])
+    groups = _groups(f.get("nics"))
+    pnic, pipcs = groups[0] if groups else ({}, [{}])
+    args = ["vm", "create", "-g", rg, "-n", name, "--image", urn,
+            "-l", f["location"], "--size", f["size"], "--subnet", pipcs[0].get("subnet_id") or f["subnet_id"],
+            "--private-ip-address", park_ip,
+            "--public-ip-address", "", "--nsg", pnic.get("nsg_id") or "", "--admin-username", "azureuser",
             "--ssh-key-values", str(ssh_key), "--security-type", f["security_type"],
-            "--tags", "payg2mls-source=%s" % f["vm"]["name"]]
-    if asgs:
-        args += ["--asgs"] + asgs
-    if accel is not None:
-        args += ["--accelerated-networking", "true" if accel else "false"]
+            "--tags", "payg2mls-source=%s" % f["vm"]["name"]] + _asg_args(pipcs[0])
+    if pnic.get("accelerated_networking") is not None:
+        args += ["--accelerated-networking", "true" if pnic["accelerated_networking"] else "false"]
     if f.get("zone"):
         args += ["--zone", f["zone"]]
     az.write(*args)
+    extra = len(pipcs) > 1 or len(groups) > 1
+    if extra:
+        if az.dry_run:  # Azure names the NIC of a new VM <name>VMNic
+            tnic = {"name": name + "VMNic", "rg": rg, "id": name + "VMNic"}
+        else:
+            _, t, lay = _read_target(az, rg, name)
+            tnic = lay[0][0]
+        for ipc in pipcs[1:]:
+            az.write("network", "nic", "ip-config", "create", "-g", tnic["rg"], "--nic-name", tnic["name"],
+                     "-n", ipc["name"], "--subnet", ipc["subnet_id"], *_asg_args(ipc))
+        added = []
+        for i, (nic, ipcs) in enumerate(groups[1:], 1):
+            nname = "%s-nic%02d" % (name, i)
+            nargs = ["network", "nic", "create", "-g", rg, "-n", nname, "-l", f["location"], "--subnet", ipcs[0]["subnet_id"],
+                     "--tags", "payg2mls-source=%s" % f["vm"]["name"]] + _asg_args(ipcs[0])
+            if nic.get("nsg_id"):
+                nargs += ["--network-security-group", nic["nsg_id"]]
+            nargs += ["--accelerated-networking", "true" if nic.get("accelerated_networking") else "false"]
+            az.write(*nargs)
+            for ipc in ipcs[1:]:
+                az.write("network", "nic", "ip-config", "create", "-g", rg, "--nic-name", nname,
+                         "-n", ipc["name"], "--subnet", ipc["subnet_id"], *_asg_args(ipc))
+            added.append(nname)
+        if added:  # a NIC can only be added to a deallocated VM
+            az.write("vm", "deallocate", "-g", rg, "-n", name)
+            az.write("vm", "nic", "add", "-g", rg, "--vm-name", name, "--nics", *added, "--primary-nic", tnic["id"])
+            az.write("vm", "start", "-g", rg, "-n", name)
     if az.dry_run:  # the VM above was never actually created: nothing to read back or register
         return None
-    _, t, _, _ = _read_target(az, _rg(f["vm"]), name)
+    _, t, lay = _read_target(az, rg, name)
+    if len(lay) != max(1, sum(len(x[1]) for x in groups)):
+        raise RuntimeError("%s has %d IP configurations after creation, the source %d" % (name, len(lay), sum(len(x[1]) for x in groups)))
+    _tag_sources(t, f)
     if register_script:
         guest.run(name, Path(register_script).read_text(encoding="utf-8"))
     return t
+
+
+def _tag_sources(t, f):
+    if "pairs" in t:
+        for p, (nic, ipc) in zip(t["pairs"], layout(f["nics"])):
+            p["src_nic"], p["src_ipconfig"] = nic["name"], ipc["name"]
 
 
 def _ids_lower(ids):
@@ -39,38 +87,66 @@ def _ids_lower(ids):
 
 def adopt_target(az, guest, rg, name, subnet_id, register_script, source=None):
     """Use an MLS VM created outside payg2mls (portal, Terraform...) as the target. Read only,
-    apart from the optional registration script. With the source facts, network security
-    differences come back as t["warnings"]: the operator built that VM on purpose."""
-    vm, t, subnet, nic = _read_target(az, rg, name)
+    apart from the optional registration script. The target must have the source layout
+    (same number of NICs and IP configurations, matched in canonical order, each in the
+    subnet of its source). With the source facts, network security differences come back
+    as t["warnings"]: the operator built that VM on purpose."""
+    vm, t, lay = _read_target(az, rg, name)
     publisher = ((vm.get("storageProfile") or {}).get("imageReference") or {}).get("publisher") or ""
     if publisher.lower() == "redhat":
         raise RuntimeError("%s comes from a Red Hat image: it would keep the Red Hat meter" % name)
-    if (subnet or "").lower() != subnet_id.lower():
-        raise RuntimeError("%s is not in the source subnet %s" % (name, subnet_id))
-    if source is not None:
-        warnings = []
-        nsg, asgs, _ = _source_network(source)
-        t_nsg = (nic.get("networkSecurityGroup") or {}).get("id")
-        if (nsg or "").lower() != (t_nsg or "").lower():
-            warnings.append("NIC NSG differs from the source: source %s, target %s" % (nsg or "none", t_nsg or "none"))
-        t_asgs = [x["id"] for x in nic["ipConfigurations"][0].get("applicationSecurityGroups") or []]
-        if _ids_lower(asgs) != _ids_lower(t_asgs):
-            warnings.append("application security groups differ from the source: source %s, target %s"
-                            % (", ".join(asgs) or "none", ", ".join(t_asgs) or "none"))
+    src = layout(source["nics"]) if source is not None and source.get("nics") else []
+    if src and (len(src) != len(lay) or len({id(n) for n, _ in src}) != len({id(n) for n, _ in lay})):
+        raise RuntimeError("%s has %d NIC(s) and %d IP configuration(s), the source %d and %d: build the same layout"
+                           % (name, len({id(n) for n, _ in lay}), len(lay), len({id(n) for n, _ in src}), len(src)))
+    for i, (_, tc) in enumerate(lay[:len(src) or 1]):
+        want = (src[i][1].get("subnet_id") if src else None) or subnet_id
+        if (tc.get("subnet_id") or "").lower() != want.lower():
+            raise RuntimeError("%s IP configuration %s is not in the source subnet %s" % (name, tc["name"], want))
+    if src:
+        multi = len(src) > 1
+        warnings, seen = [], set()
+        for (sn, sc), (tn, tc) in zip(src, lay):
+            who = "%s/%s: " % (sn.get("name"), sc.get("name")) if multi else ""
+            if id(sn) not in seen:  # NSG once per NIC
+                seen.add(id(sn))
+                t_nsg = tn.get("nsg_id")
+                if (sn.get("nsg_id") or "").lower() != (t_nsg or "").lower():
+                    warnings.append("%sNIC NSG differs from the source: source %s, target %s"
+                                    % ("%s: " % sn.get("name") if multi else "", sn.get("nsg_id") or "none", t_nsg or "none"))
+            if _ids_lower(sc.get("asgs")) != _ids_lower(tc["asgs"]):
+                warnings.append("%sapplication security groups differ from the source: source %s, target %s"
+                                % (who, ", ".join(sc.get("asgs") or []) or "none", ", ".join(tc["asgs"]) or "none"))
         if warnings:
             t["warnings"] = warnings
+        _tag_sources(t, source)
     if register_script:
         guest.run(name, Path(register_script).read_text(encoding="utf-8"))
     return t
 
 
 def _read_target(az, rg, name):
+    """(vm, target dict, layout). The target dict keeps the primary nic/ipconfig fields and,
+    when the VM has more than one IP configuration, "pairs" in canonical layout order."""
     vm = az.json("vm", "show", "-g", rg, "-n", name)
-    nic = az.json("network", "nic", "show", "--ids", vm["networkProfile"]["networkInterfaces"][0]["id"])
-    ipc = nic["ipConfigurations"][0]
-    t = {"name": name, "nic_id": nic["id"], "nic_name": nic["name"], "nic_rg": _rg_id(nic["id"]),
-         "ipconfig": ipc["name"], "private_ip": ipc["privateIPAddress"]}
-    return vm, t, (ipc.get("subnet") or {}).get("id"), nic
+    refs = vm["networkProfile"]["networkInterfaces"]
+    nics = []
+    for ref in refs:
+        nic = az.json("network", "nic", "show", "--ids", ref["id"])
+        cs = nic["ipConfigurations"]
+        nics.append({"id": nic["id"], "name": nic["name"], "rg": _rg_id(nic["id"]),
+                     "primary": bool(ref.get("primary", len(refs) == 1)),
+                     "nsg_id": (nic.get("networkSecurityGroup") or {}).get("id"),
+                     "ipconfigs": [{"name": c["name"], "primary": bool(c.get("primary", len(cs) == 1)),
+                                    "private_ip": c["privateIPAddress"], "subnet_id": (c.get("subnet") or {}).get("id"),
+                                    "asgs": [x["id"] for x in c.get("applicationSecurityGroups") or []]} for c in cs]})
+    lay = layout(nics)
+    pnic, pipc = lay[0]
+    t = {"name": name, "nic_id": pnic["id"], "nic_name": pnic["name"], "nic_rg": pnic["rg"],
+         "ipconfig": pipc["name"], "private_ip": pipc["private_ip"]}
+    if len(lay) > 1:
+        t["pairs"] = [{"nic_rg": n["rg"], "nic": n["name"], "ipconfig": c["name"], "private_ip": c["private_ip"]} for n, c in lay]
+    return vm, t, lay
 
 
 def _rg_id(rid):

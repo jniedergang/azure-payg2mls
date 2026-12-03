@@ -7,6 +7,7 @@ _POOLS = (("loadBalancerBackendAddressPools", "a load balancer backend pool"),
 
 def _check_out_of_service(az, vm, info, service_ip):
     """Live check, whatever the recorded state says: the source must receive no traffic."""
+    held = {service_ip} if isinstance(service_ip, str) else set(service_ip or [])
     ips = set()
     for ref in info["networkProfile"]["networkInterfaces"]:
         nic = az.json("network", "nic", "show", "--ids", ref["id"])
@@ -14,8 +15,8 @@ def _check_out_of_service(az, vm, info, service_ip):
             for field, label in _POOLS:
                 if c.get(field):
                     raise RuntimeError("%s is still in %s (%s): finish the cutover first" % (vm, label, c[field][0]["id"]))
-            if service_ip and c.get("privateIPAddress") == service_ip:
-                raise RuntimeError("%s still holds the service IP %s: finish the cutover first" % (vm, service_ip))
+            if c.get("privateIPAddress") in held:
+                raise RuntimeError("%s still holds the service IP %s: finish the cutover first" % (vm, c["privateIPAddress"]))
             ips.add(c.get("privateIPAddress"))
     for gw in az.json("network", "application-gateway", "list") or []:
         for pool in gw.get("backendAddressPools") or []:
@@ -26,6 +27,7 @@ def _check_out_of_service(az, vm, info, service_ip):
 
 
 def retire(az, rg, vm, confirm, service_ip=None):
+    """service_ip: one address or a list (one per IP configuration moved by the cutover)."""
     info = az.json("vm", "show", "-g", rg, "-n", vm)
     if info["storageProfile"].get("dataDisks"):
         raise RuntimeError("%s still has data disks attached: run the cutover first" % vm)

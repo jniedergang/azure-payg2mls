@@ -245,3 +245,87 @@ class AdoptTargetTest(unittest.TestCase):
         r = FakeRunner([ok("vm show", self._vm("susellc")), ok("network nic show", self.NIC)])
         with self.assertRaises(RuntimeError):
             adopt_target(Az(runner=r), None, "rg", "mls1", "/x/subnets/other", None)
+
+
+NICID = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/"
+MULTI = dict(F, nics=[
+    {"id": "/x/nicb", "name": "nicb", "rg": "rg", "primary": False, "nsg_id": "/x/nsgB", "accelerated_networking": False,
+     "ipconfigs": [{"name": "ipc3", "primary": True, "private_ip": "10.0.1.50", "subnet_id": "/x/snetB", "asgs": ["/x/asgB"]}]},
+    {"id": "/x/nica", "name": "nica", "rg": "rg", "primary": True, "nsg_id": "/x/nsgA", "accelerated_networking": True,
+     "ipconfigs": [{"name": "ipc2", "primary": False, "private_ip": "10.0.0.51", "subnet_id": "/x/snetA", "asgs": []},
+                   {"name": "ipc1", "primary": True, "private_ip": "10.0.0.50", "subnet_id": "/x/snetA", "asgs": []}]}])
+
+
+def _tnics(extra=True):
+    a = {"id": NICID + "app1-mlsVMNic", "name": "app1-mlsVMNic", "ipConfigurations": [
+        {"name": "ipconfigapp1-mls", "primary": True, "privateIPAddress": "10.0.0.41", "subnet": {"id": "/x/snetA"}},
+        {"name": "ipc2", "primary": False, "privateIPAddress": "10.0.0.42", "subnet": {"id": "/x/snetA"}}]}
+    b = {"id": NICID + "app1-mls-nic01", "name": "app1-mls-nic01", "networkSecurityGroup": {"id": "/x/nsgB"}, "ipConfigurations": [
+        {"name": "ipconfig1", "primary": True, "privateIPAddress": "10.0.1.42", "subnet": {"id": "/x/snetB"},
+         "applicationSecurityGroups": [{"id": "/x/asgB"}]}]}
+    vm = {"storageProfile": {"imageReference": {"publisher": "susellc"}},
+          "networkProfile": {"networkInterfaces": [{"id": a["id"], "primary": True}, {"id": b["id"], "primary": False}]}}
+    return vm, a, b
+
+
+class MultiNicTargetTest(unittest.TestCase):
+    def key(self):
+        k = Path(tempfile.mkdtemp()) / "k.pub"
+        k.write_text("ssh-ed25519 AAAA test")
+        return k
+
+    def test_create_replicates_the_source_layout(self):
+        vm, a, b = _tnics()
+        one = {"networkProfile": {"networkInterfaces": [{"id": a["id"]}]}}
+        a1 = dict(a, ipConfigurations=a["ipConfigurations"][:1])
+        r = FakeRunner([ok("vm create", {}), ok("vm show", one), ok("network nic show", a1),
+                        ok("ip-config create", {}), ok("network nic create", {}), ok("vm deallocate", {}),
+                        ok("vm nic add", {}), ok("vm start", {}),
+                        ok("vm show", vm), ok("network nic show --ids " + a["id"], a), ok("network nic show --ids " + b["id"], b)])
+        t = create_target(Az(runner=r), None, MULTI, "urn", "app1-mls", "10.0.0.40", self.key(), None)
+        create = r.calls[0]
+        self.assertEqual(create[create.index("--subnet") + 1], "/x/snetA")
+        self.assertEqual(create[create.index("--nsg") + 1], "/x/nsgA")
+        line = lambda needle: next(c for c in r.calls if needle in " ".join(c))
+        ipc = line("ip-config create")
+        self.assertEqual((ipc[ipc.index("--nic-name") + 1], ipc[ipc.index("-n") + 1], ipc[ipc.index("--subnet") + 1]),
+                         ("app1-mlsVMNic", "ipc2", "/x/snetA"))
+        nic = line("network nic create")
+        self.assertEqual(nic[nic.index("-n") + 1], "app1-mls-nic01")
+        self.assertEqual(nic[nic.index("--network-security-group") + 1], "/x/nsgB")
+        self.assertEqual(nic[nic.index("--accelerated-networking") + 1], "false")
+        self.assertEqual(nic[nic.index("--asgs") + 1], "/x/asgB")
+        add = line("vm nic add")
+        self.assertEqual(add[add.index("--nics") + 1], "app1-mls-nic01")
+        self.assertEqual(add[add.index("--primary-nic") + 1], a["id"])
+        self.assertEqual([p["private_ip"] for p in t["pairs"]], ["10.0.0.41", "10.0.0.42", "10.0.1.42"])
+        self.assertEqual([(p["src_nic"], p["src_ipconfig"]) for p in t["pairs"]], [("nica", "ipc1"), ("nica", "ipc2"), ("nicb", "ipc3")])
+        self.assertEqual(t["pairs"][2]["nic"], "app1-mls-nic01")
+
+    def test_dry_run_prints_the_whole_layout(self):
+        echoed = []
+        az = Az(runner=FakeRunner([]), dry_run=True, echo=echoed.append)
+        self.assertIsNone(create_target(az, None, MULTI, "urn", "app1-mls", "10.0.0.40", self.key(), None))
+        text = "\n".join(echoed)
+        for needle in ("vm create", "ip-config create", "app1-mlsVMNic", "network nic create", "vm deallocate", "vm nic add", "vm start"):
+            self.assertIn(needle, text)
+
+    def test_adopt_pairs_in_canonical_order_and_checks_each_subnet(self):
+        from payg2mls.target import adopt_target
+        vm, a, b = _tnics()
+        r = FakeRunner([ok("vm show", vm), ok("network nic show --ids " + a["id"], a), ok("network nic show --ids " + b["id"], b)])
+        t = adopt_target(Az(runner=r), None, "rg", "app1-mls", "/x/snetA", None, source=MULTI)
+        self.assertEqual([(p["src_ipconfig"], p["ipconfig"]) for p in t["pairs"]], [("ipc1", "ipconfigapp1-mls"), ("ipc2", "ipc2"), ("ipc3", "ipconfig1")])
+        self.assertTrue(any("nica" in w and "NSG" in w for w in t["warnings"]))  # the source primary NIC has nsgA, the target none
+        b2 = dict(b, ipConfigurations=[dict(b["ipConfigurations"][0], subnet={"id": "/x/other"})])
+        r = FakeRunner([ok("vm show", vm), ok("network nic show --ids " + a["id"], a), ok("network nic show --ids " + b["id"], b2)])
+        with self.assertRaises(RuntimeError):
+            adopt_target(Az(runner=r), None, "rg", "app1-mls", "/x/snetA", None, source=MULTI)
+
+    def test_adopt_refuses_a_different_layout(self):
+        from payg2mls.target import adopt_target
+        vm, a, b = _tnics()
+        vm1 = dict(vm, networkProfile={"networkInterfaces": [{"id": a["id"]}]})
+        r = FakeRunner([ok("vm show", vm1), ok("network nic show", a)])
+        with self.assertRaisesRegex(RuntimeError, "IP configuration"):
+            adopt_target(Az(runner=r), None, "rg", "app1-mls", "/x/snetA", None, source=MULTI)

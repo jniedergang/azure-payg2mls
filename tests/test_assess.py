@@ -63,13 +63,23 @@ class EvaluateTest(unittest.TestCase):
         f["nics"][0]["ipconfigs"][0]["allocation"] = "Dynamic"
         self.assertTrue(any("Dynamic" in w for w in evaluate(f, INV)["warnings"]))
 
-    def test_more_than_one_nic_or_ip_configuration_blocks(self):
+    def test_several_nics_and_ip_configurations_are_supported_with_a_guest_warning(self):
         f = facts()
-        f["nics"].append(dict(f["nics"][0], name="n2"))
-        self.assertTrue(any("2 NICs" in b for b in evaluate(f, INV)["blockers"]))
+        f["nics"][0]["ipconfigs"].append(dict(f["nics"][0]["ipconfigs"][0], name="ipc2", private_ip="10.0.0.51"))
+        f["nics"].append(dict(f["nics"][0], name="n2", ipconfigs=[dict(f["nics"][0]["ipconfigs"][0], name="ipc3")]))
+        a = evaluate(f, INV)
+        self.assertEqual(a["blockers"], [])
+        self.assertTrue(any("3 IP configurations" in w and "guest" in w for w in a["warnings"]))
+        self.assertEqual(a["estimate_s"], 60 + 120 + 2 * 15)
+        self.assertEqual((a["summary"]["nics"], a["summary"]["ip_configurations"]), (2, 3))
+
+    def test_frontend_warns_about_ip_configurations_outside_the_pools(self):
         f = facts()
-        f["nics"][0]["ipconfigs"].append(dict(f["nics"][0]["ipconfigs"][0], name="ipc2"))
-        self.assertTrue(any("2 IP configurations" in b for b in evaluate(f, INV)["blockers"]))
+        f["nics"][0]["ipconfigs"][0]["lb_pools"] = ["/x/lb/be"]
+        f["nics"][0]["ipconfigs"].append(dict(f["nics"][0]["ipconfigs"][0], name="ipc2", lb_pools=[]))
+        a = evaluate(f, INV)
+        self.assertTrue(any("n/ipc2" in w and "front end" in w for w in a["warnings"]))
+        self.assertEqual(a["estimate_s"], 60 + 120)
 
     def test_reports_nsg_asgs_and_accelerated_networking(self):
         f = facts()

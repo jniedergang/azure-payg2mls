@@ -37,6 +37,15 @@ def _ids(items):
     return [i["id"] for i in (items or [])]
 
 
+def layout(nics):
+    """[(nic, ipconfig)] in a canonical order shared by the source and the target: primary
+    NIC first, then the others by name; on each NIC the primary IP configuration first, then
+    the others by name. Facts recorded before the primary flags existed keep their order."""
+    def ordered(items):
+        return sorted(items, key=lambda x: (not x.get("primary", False), x["name"])) if any("primary" in x for x in items) else list(items)
+    return [(n, c) for n in ordered(nics) for c in ordered(n["ipconfigs"])]
+
+
 def collect(az, rg, name):
     vm = az.json("vm", "show", "-g", rg, "-n", name)
     sp = vm["storageProfile"]
@@ -56,11 +65,14 @@ def collect(az, rg, name):
     for ref_nic in vm["networkProfile"]["networkInterfaces"]:
         nic = az.json("network", "nic", "show", "--ids", ref_nic["id"])
         entry = {"id": nic["id"], "name": nic["name"], "rg": _rg_of(nic["id"]), "ipconfigs": [],
+                 "primary": bool(ref_nic.get("primary", len(vm["networkProfile"]["networkInterfaces"]) == 1)),
                  "nsg_id": (nic.get("networkSecurityGroup") or {}).get("id"),
                  "accelerated_networking": bool(nic.get("enableAcceleratedNetworking"))}
         for c in nic["ipConfigurations"]:
             entry["ipconfigs"].append({
                 "name": c["name"], "private_ip": c["privateIPAddress"],
+                "primary": bool(c.get("primary", len(nic["ipConfigurations"]) == 1)),
+                "subnet_id": c["subnet"]["id"],
                 "allocation": c["privateIPAllocationMethod"],
                 "public_ip_id": (c.get("publicIPAddress") or {}).get("id"),
                 "lb_pools": _ids(c.get("loadBalancerBackendAddressPools")),

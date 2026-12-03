@@ -1,3 +1,4 @@
+import json
 import contextlib
 import io
 import json as jsonlib
@@ -208,6 +209,19 @@ class ResumeLockTest(unittest.TestCase):
         rc = cli.main(["rollback", "--vm", "rg/app1", "--run-dir", run_dir, "--subscription", "s", "--yes",
                        "--park-ip", "10.0.0.99"], az_factory=az_factory(FakeRunner([])))
         self.assertEqual(rc, 2)
+
+    def test_cutover_direct_ip_needs_one_parking_ip_per_ip_configuration(self):
+        run_dir = tempfile.mkdtemp()
+        run = seed_run(run_dir)
+        f = json.loads(json.dumps(FACTS))
+        f["nics"][0]["ipconfigs"].append(dict(f["nics"][0]["ipconfigs"][0], name="ipc2"))
+        run.put("facts", f)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = cli.main(["cutover", "--no-check", "--vm", "rg/app1", "--run-dir", run_dir, "--subscription", "s", "--yes",
+                           "--services", "httpd", "--park-ip", "10.0.0.40"], az_factory=az_factory(FakeRunner([])))
+        self.assertEqual(rc, 2)
+        self.assertIn("2 IP configurations", err.getvalue())
 
     def test_rollback_without_steps_refuses(self):
         run_dir = tempfile.mkdtemp()
@@ -701,6 +715,13 @@ class RetireUsesPlanServiceIpTest(unittest.TestCase):
     """Finding: assess --force can overwrite facts after a cutover; retire-source must use
     the service IP recorded in the cutover plan (the ip-service-target step), not whatever
     facts say now (the source's own NIC shows the park IP again once it is on the source)."""
+
+    def test_retire_collects_every_service_ip_of_a_multi_ip_plan(self):
+        run = seed_run(tempfile.mkdtemp())
+        run.put("plan", [{"name": "ip-service-target:nica/ipc1", "kind": "set-ip", "args": {"ip": "10.0.0.50"}},
+                         {"name": "ip-service-target:nicb/ipc3", "kind": "set-ip", "args": {"ip": "10.0.1.50"}},
+                         {"name": "health", "kind": "health", "args": {}}])
+        self.assertEqual(cli._plan_service_ips(run), ["10.0.0.50", "10.0.1.50"])
 
     def test_retire_ignores_stale_facts_service_ip(self):
         run_dir = tempfile.mkdtemp()

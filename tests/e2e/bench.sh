@@ -5,6 +5,8 @@
 #   RG=<rg> tests/e2e/bench.sh direct-ip    clients use the source private IP
 #   RG=<rg> tests/e2e/bench.sh lb           clients use an internal Standard Load Balancer (created, then removed)
 #   RG=<rg> tests/e2e/bench.sh appgw        clients use an Application Gateway (created, then removed)
+#   RG=<rg> tests/e2e/bench.sh setup-multi  source with two NICs and three IP configurations (MSRC), client if missing
+#   RG=<rg> tests/e2e/bench.sh multi        direct-IP cutover and rollback of MSRC, every address checked
 #   RG=<rg> tests/e2e/bench.sh cleanup      delete what setup and the scenarios created
 #
 # Each scenario runs assess, create-target, compare, prepare, cutover then rollback, and prints the
@@ -27,6 +29,11 @@ KEY=${KEY:-$HOME/.ssh/id_ed25519.pub}; URN=${RHEL_URN:-RedHat:RHEL:9-lvm-gen2:la
 TAG="purpose=payg2mls-e2e"; RUN=${RUN:-runs-e2e}
 HERE=$(cd "$(dirname "$0")/../.." && pwd); P="python3 -m payg2mls"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+
+MSRC=${MSRC:-mn-src}; SNET2=${SNET2:-e2e-snet2}; SNET2_PREFIX=${SNET2_PREFIX:-10.0.2.0/24}
+MSVC=${MSVC:-"10.0.0.70 10.0.0.71 10.0.2.70"}   # primary NIC: primary + secondary configuration; second NIC
+MPARK=${MPARK:-10.0.0.72,10.0.0.73,10.0.2.72}  # parking IPs of the source, same order
+MTPARK=${MTPARK:-10.0.0.74}                     # parking IP of the created target
 
 say() { echo "[$(date -u +%T)] $*"; }
 guest() { # vm, script: run as root in the VM, print stdout
@@ -92,7 +99,17 @@ scenario() { # label, service address, extra cutover arguments...
 src_nic() { az vm show -g "$RG" -n "$SRC" --query "networkProfile.networkInterfaces[0].id" -o tsv; }
 src_ipc() { az network nic show --ids "$(src_nic)" --query "ipConfigurations[0].name" -o tsv; }
 
-case "${1:?setup|direct-ip|lb|appgw|cleanup}" in
+every_ip() { # curl each service address of the multi-NIC source from the client: "ip:status" list
+  guest "$CLIENT" "for ip in $MSVC; do printf '%s:%s ' \$ip \$(curl -s -o /dev/null -m 3 -w %{http_code} http://\$ip/); done; echo"
+}
+
+client_vm() {
+  az vm show -g "$RG" -n "$CLIENT" -o none 2>/dev/null || az vm create -g "$RG" -l "$LOC" -n "$CLIENT" --image "$URN" \
+    --admin-username azureuser --ssh-key-values "$KEY" --vnet-name "$VNET" --subnet "$SNET" --public-ip-address "" \
+    --nsg "" --size Standard_D2s_v5 --security-type Standard --tags $TAG -o none
+}
+
+case "${1:?setup|direct-ip|lb|appgw|setup-multi|multi|cleanup}" in
   setup)
     az group show -n "$RG" -o none
     az network vnet show -g "$RG" -n "$VNET" -o none 2>/dev/null || az network vnet create -g "$RG" -l "$LOC" -n "$VNET" \
@@ -141,6 +158,61 @@ case "${1:?setup|direct-ip|lb|appgw|cleanup}" in
     az network application-gateway delete -g "$RG" -n e2e-agw -o none
     az network public-ip delete -g "$RG" -n e2e-agw-pip -o none
     exit $rc
+    ;;
+  setup-multi)
+    read -r ip1 ip2 ip3 <<< "$MSVC"
+    az network vnet subnet show -g "$RG" --vnet-name "$VNET" -n "$SNET2" -o none 2>/dev/null || \
+      az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$SNET2" --address-prefixes "$SNET2_PREFIX" -o none
+    client_vm
+    az network nic create -g "$RG" -l "$LOC" -n "$MSRC-nic0" --vnet-name "$VNET" --subnet "$SNET" --private-ip-address "$ip1" \
+      --accelerated-networking true --tags $TAG -o none
+    az network nic ip-config create -g "$RG" --nic-name "$MSRC-nic0" -n ipc-second --private-ip-address "$ip2" -o none
+    az network nic create -g "$RG" -l "$LOC" -n "$MSRC-nic1" --vnet-name "$VNET" --subnet "$SNET2" --private-ip-address "$ip3" \
+      --accelerated-networking true --tags $TAG -o none
+    az vm create -g "$RG" -l "$LOC" -n "$MSRC" --image "$URN" --admin-username azureuser --ssh-key-values "$KEY" \
+      --nics "$MSRC-nic0" "$MSRC-nic1" --size Standard_D2s_v5 --security-type Standard --tags $TAG -o none
+    app "$MSRC"
+    guest "$MSRC" "$(cat "$HERE/docs/examples/guest-multi-ip.sh")"
+    sleep 10; say "source answers on: $(every_ip)"
+    ;;
+  multi)
+    run="$RUN/multi"; rm -rf "$run"; read -r ip1 _ <<< "$MSVC"
+    say "== multi: assess"
+    $P assess --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: assess"; exit 1; }
+    say "== multi: create-target (plan-less RHEL image: the bench cannot accept the MLS offer terms)"
+    MSRC="$MSRC" RG="$RG" RUNDIR="$run" MTPARK="$MTPARK" KEY="$KEY" URN="$URN" GUESTSCRIPT="$HERE/docs/examples/guest-multi-ip.sh" python3 - <<'PY' || { echo "FAIL multi: create-target"; exit 1; }
+import os
+from pathlib import Path
+from payg2mls import target
+from payg2mls.azure import Az
+from payg2mls.guest import Guest
+from payg2mls.state import Run
+e = os.environ
+az = Az()
+run = Run(Path(e["RUNDIR"]), az.json("account", "show")["id"], e["RG"], e["MSRC"])
+f = run.get("facts")
+f["vm"]["resourceGroup"] = e["RG"]
+t = target.create_target(az, Guest(az, e["RG"]), f, e["URN"], e["MSRC"] + "-mls", e["MTPARK"], Path(e["KEY"]), Path(e["GUESTSCRIPT"]))
+run.put("target", t)
+print("target pairs:", [(p["src_nic"], p["src_ipconfig"], p["nic"], p["ipconfig"], p["private_ip"]) for p in t.get("pairs", [])])
+PY
+    $P compare --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: compare"; exit 1; }
+    $P prepare --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: prepare"; exit 1; }
+    say "before: $(every_ip)"
+    probe "$ip1"; sleep 5
+    say "== multi: cutover"; t0=$(date +%s)
+    $P cutover --vm "$RG/$MSRC" --run-dir "$run" --yes --services httpd --probe-vm "$CLIENT" --park-ip "$MPARK" --check "http://$ip1/" \
+      || { echo "FAIL multi: cutover"; exit 1; }
+    say "multi cutover: tool run $(( $(date +%s) - t0 )) s"; sleep 20
+    echo "RESULT multi cutover downtime: $(downtime) s"
+    say "after cutover: $(every_ip)"
+    guest "$MSRC-mls" "hostname; ip -4 -br addr show"
+    probe "$ip1"; sleep 5
+    say "== multi: rollback"; t0=$(date +%s)
+    $P rollback --vm "$RG/$MSRC" --run-dir "$run" --yes --probe-vm "$CLIENT" --check "http://$ip1/" || { echo "FAIL multi: rollback"; exit 1; }
+    say "multi rollback: tool run $(( $(date +%s) - t0 )) s"; sleep 20
+    echo "RESULT multi rollback downtime: $(downtime) s"
+    say "after rollback: $(every_ip)"
     ;;
   cleanup)
     az resource list -g "$RG" --tag "$TAG" --query "[].id" -o tsv | xargs -r az resource delete --ids -o none || true

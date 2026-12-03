@@ -104,3 +104,58 @@ class PlanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def facts_multi():
+    def ipc(name, ip, primary, **kw):
+        d = {"name": name, "private_ip": ip, "allocation": "Static", "primary": primary, "subnet_id": "/x/snet",
+             "public_ip_id": None, "lb_pools": [], "nat_rules": [], "appgw_pools": []}
+        d.update(kw)
+        return d
+    return {"vm": {"name": "app1"}, "data_disks": [{"id": "/x/d1", "name": "d1", "lun": 0, "caching": "None"}],
+            "nics": [{"id": "/x/nicb", "name": "nicb", "rg": "rg", "primary": False,
+                      "ipconfigs": [ipc("ipc3", "10.0.1.50", True, public_ip_id="/x/pip3")]},
+                     {"id": "/x/nica", "name": "nica", "rg": "rg", "primary": True,
+                      "ipconfigs": [ipc("ipc2", "10.0.0.51", False, lb_pools=["/x/lb2/backendAddressPools/be"]),
+                                    ipc("ipc1", "10.0.0.50", True, lb_pools=["/x/lb/backendAddressPools/be"])]}],
+            "appgw_ip_pools": [{"appgw_id": "/x/agw", "pool": "web", "ip": "10.0.0.51"}]}
+
+
+TARGET_MULTI = {"name": "app1-mls", "nic_id": "/x/t1", "nic_name": "t1", "nic_rg": "rg", "ipconfig": "tp", "private_ip": "10.0.0.41",
+                "pairs": [{"src_nic": "nica", "src_ipconfig": "ipc1", "nic_rg": "rg", "nic": "t1", "ipconfig": "tp", "private_ip": "10.0.0.41"},
+                          {"src_nic": "nica", "src_ipconfig": "ipc2", "nic_rg": "rg", "nic": "t1", "ipconfig": "ipc2", "private_ip": "10.0.0.42"},
+                          {"src_nic": "nicb", "src_ipconfig": "ipc3", "nic_rg": "rg", "nic": "t2", "ipconfig": "ipc3", "private_ip": "10.0.1.42"}]}
+
+
+class MultiPlanTest(unittest.TestCase):
+    def test_direct_ip_moves_every_ip_configuration(self):
+        s = cutover_steps(facts_multi(), TARGET_MULTI, ["httpd"], "10.0.0.40,10.0.0.39,10.0.1.40", "direct-ip")
+        names = [x.name for x in s]
+        self.assertEqual(names, ["stop-source", "detach:d1", "attach:d1", "public-ip:nicb/ipc3",
+                                 "ip-park-source:nica/ipc1", "ip-park-source:nica/ipc2", "ip-park-source:nicb/ipc3",
+                                 "ip-service-target:nica/ipc1", "ip-service-target:nica/ipc2", "ip-service-target:nicb/ipc3",
+                                 "start-target", "health"])
+        by = {x.name: x for x in s}
+        self.assertEqual((by["ip-park-source:nica/ipc2"].args["ipconfig"], by["ip-park-source:nica/ipc2"].args["ip"]), ("ipc2", "10.0.0.39"))
+        svc = by["ip-service-target:nicb/ipc3"]
+        self.assertEqual((svc.args["nic"], svc.args["ipconfig"], svc.args["ip"], svc.undo_args["ip"]), ("t2", "ipc3", "10.0.1.50", "10.0.1.42"))
+        pip = by["public-ip:nicb/ipc3"]
+        self.assertEqual((pip.args["src"]["nic"], pip.args["dst"]["nic"]), ("nicb", "t2"))
+
+    def test_direct_ip_needs_one_parking_ip_per_configuration(self):
+        with self.assertRaises(ValueError):
+            cutover_steps(facts_multi(), TARGET_MULTI, ["httpd"], "10.0.0.40", "direct-ip")
+
+    def test_frontend_maps_each_membership_to_its_target_configuration(self):
+        s = cutover_steps(facts_multi(), TARGET_MULTI, ["httpd"], None, "frontend")
+        by = {x.name: x for x in s}
+        self.assertEqual(len(by), len(s))  # unique names
+        add1, add2 = by["lb-add:lb/be:nica/ipc1"], by["lb-add:lb2/be:nica/ipc2"]
+        self.assertEqual((add1.args["nic"], add1.args["ipconfig"]), ("t1", "tp"))
+        self.assertEqual((add2.args["nic"], add2.args["ipconfig"]), ("t1", "ipc2"))
+        self.assertEqual(by["lb-remove:lb2/be:nica/ipc2"].args["ipconfig"], "ipc2")
+        agw = by["agw-ip-add:agw/web"]
+        self.assertEqual(agw.args["ip"], "10.0.0.42")  # the target IP paired with the source 10.0.0.51
+        self.assertEqual(by["agw-ip-remove:agw/web"].args["ip"], "10.0.0.51")
+        self.assertIn("public-ip:nicb/ipc3", by)
+        self.assertNotIn("set-ip", [x.kind for x in s])

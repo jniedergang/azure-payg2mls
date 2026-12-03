@@ -45,6 +45,11 @@ class RetireTest(unittest.TestCase):
                 retire(Az(runner=r), "rg", "app1", confirm=lambda m: True, service_ip="10.0.0.50")
             self.assertFalse([c for c in r.calls if "deallocate" in c])
 
+    def test_refuses_while_holding_any_of_several_service_ips(self):
+        r = FakeRunner(live(nic("10.0.0.51")))
+        with self.assertRaisesRegex(RuntimeError, "10.0.0.51"):
+            retire(Az(runner=r), "rg", "app1", confirm=lambda m: True, service_ip=["10.0.0.50", "10.0.0.51"])
+
     def test_refuses_while_its_ip_is_an_application_gateway_backend(self):
         gws = [{"id": "/x/agw", "backendAddressPools": [{"name": "web", "backendAddresses": [{"ipAddress": "10.0.0.40"}]}]}]
         r = FakeRunner(live(gws=gws))

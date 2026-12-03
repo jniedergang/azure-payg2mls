@@ -46,7 +46,7 @@ All commands take `--vm <resource-group>/<name>` (the source) and work inside a 
 | `cutover` | Pre-checks, then the move (see Cutover), with a health check and timings | Yes, each step confirmed (`--yes` to run unattended) |
 | `rollback` | Reverse of the recorded cutover steps | Yes, confirmed |
 | `billing` | Query Cost Management for the source and target resources since a date; report whether a Red Hat software meter is still present | No |
-| `retire-source` | Only after a complete recorded cutover, with the source out of every pool and off the service IP: deallocate, then delete the source VM, its OS disk and NIC; refuses while data disks are still attached | Yes, confirmed twice |
+| `retire-source` | Only after a complete recorded cutover, with the source out of every pool and off the service IP: deallocate, then delete the source VM, its OS disk and NICs; refuses while data disks are still attached | Yes, confirmed twice |
 
 Global options: `--subscription`, `--run-dir`, `--yes`, `--dry-run` (prints every `az` call that would run, writes nothing), `--json` (machine output on stdout).
 
@@ -69,6 +69,8 @@ Two paths, chosen from the assessment:
 2. Direct private IP (no front end): stop the application, unmount, detach data disks, attach them to the target with the same LUNs, set a parking static IP on the source, set the service IP on the target, then activate volume groups, mount, verify every data mount point and restart the services. Azure reboots a running VM when its private IP changes; `prepare` writes the fstab entries with `nofail` and enables the units so the target comes up by itself.
 
 Public IP attached to the source NIC: disassociated from the source and associated with the target in both paths.
+
+Several NICs or IP configurations: the target is built with the same layout (`create-target` creates the extra IP configurations and NICs, then adds the NICs to the deallocated VM; `--adopt` requires the same counts and subnets). Source and target IP configurations are paired in a canonical order: primary NIC first, then by name; in each NIC, primary IP configuration first, then by name. Each pair is moved like the single case: on the direct-IP path every source address is parked (`--park-ip` lists one address per pair) and given to its target configuration; on the front-end path every pool membership and NAT rule follows its pair, and an Application Gateway pool by IP is mapped from the source address to the paired target address. An IP configuration in no pool is not moved on the front-end path (warned by the assessment). Step names get a `:<nic>/<ipconfig>` suffix when there is more than one pair. Guest side, secondary addresses need `nm-cloud-setup` or a static configuration (warned; `docs/examples/guest-multi-ip.sh`).
 
 The full step list is saved in `state.json` when the cutover starts, and every step is recorded before and after it runs (`pending`, `done`, `failed`, `undoing`, `undone`), with the Azure resource IDs involved, so that `cutover` resumes and `rollback` reverses exactly what was done, even after an interruption. Step handlers check the live state and skip writes already applied. Guest mount and unmount steps act only on the devices behind the moved LUNs.
 
