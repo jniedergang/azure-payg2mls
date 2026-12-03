@@ -47,6 +47,18 @@ Final run on the released code:
 
 The tool run is longer than the outage: it includes stopping the target services and joining the pools before the source stops, and the health check after the service is back. Earlier runs during development measured direct-ip at 83 to 113 s and lb at 58 to 98 s; the spread comes mostly from `run-command` latency (about 30 s per call) and, on the Application Gateway, from its default probe (30 s interval).
 
+### Several NICs and IP configurations (2026-12-03)
+
+`setup-multi` then `multi`: source RHEL 9 with a primary NIC holding two addresses (10.0.0.70, 10.0.0.71) and a second NIC in another subnet (10.0.2.70), httpd on a data disk, `docs/examples/guest-multi-ip.sh` applied. The target is created by `create_target` itself (same layout: two NICs, three IP configurations, NSG and accelerated networking copied) from a plan-less RHEL image, since the bench cannot accept the MLS offer terms; the scenario then applies on the target what the compare report lists for manual review (the httpd configuration of the bench application).
+
+| Scenario | Cutover downtime | Rollback downtime | Tool run (cutover / rollback) |
+|---|---|---|---|
+| multi (direct-ip, 2 NICs, 3 IP configurations) | 247 s | 296 s | 358 s / 361 s |
+
+- Every address answered from the client exactly as on the source before the cutover, after it and after the rollback (the address of the second NIC does not answer from the first subnet on either VM: guest routing, see azure-behaviours.md).
+- Each address kept its guest interface name: eth0 = 10.0.0.70, 10.0.0.71 and eth1 = 10.0.2.70 on the source before, on the target after the cutover.
+- The first run stopped at the parking step of the second NIC on `SecondaryNetworkInterfaceInUseCannotChangePrivateIPAddress`; its rollback restored the source. Both VMs are now deallocated around the address changes, hence the longer outage. A second run was refused by the health check because the bench application's httpd configuration, listed for manual review, had not been ported to the target; again rolled back automatically.
+
 Not covered by the bench yet: `create-target` from the catalogue image (needs the offer terms accepted on the subscription), and `billing` / `retire-source` on a real source.
 
 ## Findings from the bench

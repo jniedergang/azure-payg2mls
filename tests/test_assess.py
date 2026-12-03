@@ -70,7 +70,7 @@ class EvaluateTest(unittest.TestCase):
         a = evaluate(f, INV)
         self.assertEqual(a["blockers"], [])
         self.assertTrue(any("3 IP configurations" in w and "guest" in w for w in a["warnings"]))
-        self.assertEqual(a["estimate_s"], 60 + 120 + 2 * 15 + 120)  # two NICs: both VMs deallocated
+        self.assertEqual(a["estimate_s"], 60 + 120 + 2 * 15 + 150)  # two NICs: both VMs deallocated
         self.assertEqual((a["summary"]["nics"], a["summary"]["ip_configurations"]), (2, 3))
 
     def test_frontend_warns_about_ip_configurations_outside_the_pools(self):

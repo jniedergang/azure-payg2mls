@@ -7,6 +7,8 @@
 #   RG=<rg> tests/e2e/bench.sh appgw        clients use an Application Gateway (created, then removed)
 #   RG=<rg> tests/e2e/bench.sh setup-multi  source with two NICs and three IP configurations (MSRC), client if missing
 #   RG=<rg> tests/e2e/bench.sh multi        direct-IP cutover and rollback of MSRC, every address checked
+#   RG=<rg> tests/e2e/bench.sh add-nic-a    resize MSRC to D4s_v5 and add a third NIC whose name sorts before the second one
+#                                           (Azure order differs from name order), then run multi with ORDER=1
 #   RG=<rg> tests/e2e/bench.sh cleanup      delete what setup and the scenarios created
 #
 # Each scenario runs assess, create-target, compare, prepare, cutover then rollback, and prints the
@@ -34,6 +36,7 @@ MSRC=${MSRC:-mn-src}; SNET2=${SNET2:-e2e-snet2}; SNET2_PREFIX=${SNET2_PREFIX:-10
 MSVC=${MSVC:-"10.0.0.70 10.0.0.71 10.0.2.70"}   # primary NIC: primary + secondary configuration; second NIC
 MPARK=${MPARK:-10.0.0.72,10.0.0.73,10.0.2.72}  # parking IPs of the source, same order
 MTPARK=${MTPARK:-10.0.0.74}                     # parking IP of the created target
+if [[ -n ${ORDER:-} ]]; then MSVC="$MSVC 10.0.2.80"; MPARK="$MPARK,10.0.2.82"; fi  # third NIC of add-nic-a
 
 say() { echo "[$(date -u +%T)] $*"; }
 guest() { # vm, script: run as root in the VM, print stdout
@@ -101,6 +104,13 @@ src_ipc() { az network nic show --ids "$(src_nic)" --query "ipConfigurations[0].
 
 every_ip() { # curl each service address of the multi-NIC source from the client: "ip:status" list
   guest "$CLIENT" "for ip in $MSVC; do printf '%s:%s ' \$ip \$(curl -s -o /dev/null -m 3 -w %{http_code} http://\$ip/); done; echo"
+}
+
+port_app() { # vm: what an operator does from the "manual review" of compare for the bench application
+  # (httpd.conf and data.conf are listed there; the SELinux labels travel with the data disk)
+  guest "$1" 'sed -i "s#^DocumentRoot .*#DocumentRoot \"/data/www\"#" /etc/httpd/conf/httpd.conf
+printf "<Directory \"/data/www\">\n Require all granted\n</Directory>\n" > /etc/httpd/conf.d/data.conf
+semanage fcontext -a -t httpd_sys_content_t "/data/www(/.*)?" 2>/dev/null || true; grep ^DocumentRoot /etc/httpd/conf/httpd.conf'
 }
 
 ifaces() { # vm: "ethX=address,address" per guest interface carrying IPv4, to check that each address keeps its interface name
@@ -205,6 +215,8 @@ PY
     $P compare --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: compare"; exit 1; }
     $P prepare --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: prepare"; exit 1; }
     fi
+    say "manual review applied on the target: $(port_app "$MSRC-mls")"
+    say "target interfaces: $(ifaces "$MSRC-mls")"
     say "before: $(every_ip)"
     say "source interfaces: $(ifaces "$MSRC")"
     probe "$ip1"; sleep 5
@@ -221,6 +233,17 @@ PY
     say "multi rollback: tool run $(( $(date +%s) - t0 )) s"; sleep 20
     echo "RESULT multi rollback downtime: $(downtime) s"
     say "after rollback: $(every_ip)"
+    ;;
+  add-nic-a)
+    az network nic create -g "$RG" -l "$LOC" -n "$MSRC-a-nic" --vnet-name "$VNET" --subnet "$SNET2" --private-ip-address 10.0.2.80 \
+      --accelerated-networking true --tags $TAG -o none
+    az vm deallocate -g "$RG" -n "$MSRC" -o none
+    az vm resize -g "$RG" -n "$MSRC" --size Standard_D4s_v5 -o none
+    az vm nic add -g "$RG" --vm-name "$MSRC" --nics "$MSRC-a-nic" -o none
+    az vm start -g "$RG" -n "$MSRC" -o none
+    guest "$MSRC" "$(cat "$HERE/docs/examples/guest-multi-ip.sh")"
+    say "Azure NIC order: $(az vm show -g "$RG" -n "$MSRC" --query "networkProfile.networkInterfaces[].id" -o tsv | xargs -n1 basename | tr '\n' ' ')"
+    say "source interfaces: $(ifaces "$MSRC")"
     ;;
   cleanup)
     az resource list -g "$RG" --tag "$TAG" --query "[].id" -o tsv | xargs -r az resource delete --ids -o none || true
