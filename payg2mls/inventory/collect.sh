@@ -66,6 +66,18 @@ for e in podman docker; do command -v $e >/dev/null 2>&1 || continue
   $e ps -a --format '{{.Names}} {{.Image}} {{.Status}}' 2>/dev/null | sed "s/^/$e /"
 done > "$out/containers"
 ls -1 /etc/pki/ca-trust/source/anchors/ 2>/dev/null > "$out/ca-anchors"
+# iface-bindings: configuration tied to an interface name or a MAC (the target has new MACs).
+# Profiles written by cloud-init describe the VM's own NICs and are rebuilt on the target: skipped.
+{
+  firewall-cmd --get-active-zones 2>/dev/null | awk '/^[^ ]/{z=$1} /^ *interfaces:/{for(i=2;i<=NF;i++) print "firewalld zone=" z, $i}'
+  for f in /etc/NetworkManager/system-connections/* /etc/sysconfig/network-scripts/ifcfg-*; do
+    [ -f "$f" ] || continue; grep -q -i 'cloud-init' "$f" && continue
+    grep -o -i -E '^(interface-name|mac-address|hwaddr|device|cloned-mac-address)=.*' "$f" 2>/dev/null | grep -v -i '=lo$' | sed "s#^#nm $f #"
+  done
+  grep -l -E 'ATTR\{address\}|NAME=' /etc/udev/rules.d/*.rules 2>/dev/null | sed 's/^/udev /'
+  grep -r -l -E '\b(eth|ens|enP)[0-9]+' /etc/systemd/system /etc/keepalived /etc/sysconfig/iptables /etc/sysconfig/nftables.conf /etc/nftables 2>/dev/null \
+    | while read -r f; do echo "ref $f $(grep -o -E '\b(eth|ens|enP)[0-9]+' "$f" | sort -u | tr '\n' ' ')"; done
+} | sed 's/ *$//' | sort -u > "$out/iface-bindings"
 # os-analysis end
 if rpm -q pacemaker corosync >/dev/null 2>&1 || systemctl is-active -q pacemaker 2>/dev/null; then echo yes; else echo no; fi > "$out/pacemaker"
 exit 0

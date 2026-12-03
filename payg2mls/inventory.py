@@ -44,7 +44,7 @@ def load(inv_dir):
             raise ValueError("inventory incomplete: %s missing in %s" % (name, inv_dir))
     files = ["packages", "packages-added", "units-enabled", "users", "groups", "system-users", "etc-modified",
              "etc-unowned", "fstab", "listening", "firewall-open", "cron", "sysctl", "app-dirs", "units-owner",
-             "local-files", "pip", "containers", "selinux", "ca-anchors", "packages-vendor"]
+             "local-files", "pip", "containers", "selinux", "ca-anchors", "packages-vendor", "iface-bindings"]
     inv = {f: _lines(inv_dir / f) for f in files}
     inv["os"] = (inv_dir / "os-release").read_text(encoding="utf-8", errors="replace").strip()
     inv["version"] = (inv_dir / "version-id").read_text(encoding="utf-8", errors="replace").strip()
@@ -94,6 +94,7 @@ def diff(src, dst):
         "selinux": _selinux(src["selinux"], dst["selinux"]),
         "ca_anchors": _missing(src["ca-anchors"], dst["ca-anchors"]),
         "vendor_packages": _vendor_packages(src, dst),
+        "iface_bindings": [l for l in dict.fromkeys(src["iface-bindings"]) if l not in set(dst["iface-bindings"])],
     }
     # name or id already taken on the target with another pairing: replaying would fail or
     # merge two identities, so these go to manual review

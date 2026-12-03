@@ -272,3 +272,22 @@ class OsAnalysisTest(unittest.TestCase):
         items = "\n".join(manual_items(dict(base, **self.d)))
         for needle in ("/opt/app", "PyYAML", "nginx", "SELinux", "corp-root.pem", "Zabbix LLC"):
             self.assertIn(needle, items)
+
+
+class InterfaceBindingTest(unittest.TestCase):
+    """Configuration tied to an interface name or a MAC address: the target has new MACs
+    and its interfaces may not carry the same names, so these go to manual review."""
+    def test_bindings_missing_on_the_target(self):
+        mk = lambda name, content: inventory.load(write_inv(Path(tempfile.mkdtemp()) / name, **{"iface-bindings": content}))
+        src = mk("src", "firewalld zone=internal eth1\nnm /etc/NetworkManager/system-connections/back.nmconnection "
+                        "mac-address=00:0d:3a:aa:bb:cc\nref /etc/systemd/system/app.service eth1\n")
+        dst = mk("dst", "firewalld zone=internal eth1\n")
+        d = inventory.diff(src, dst)
+        self.assertEqual(d["iface_bindings"], [
+            "nm /etc/NetworkManager/system-connections/back.nmconnection mac-address=00:0d:3a:aa:bb:cc",
+            "ref /etc/systemd/system/app.service eth1"])
+        from payg2mls.target import manual_items
+        base = {k: [] for k in ("etc_files", "system_users", "ports", "fstab")}
+        items = manual_items(dict(base, iface_bindings=d["iface_bindings"]))
+        self.assertTrue(all("interface" in i for i in items))
+        self.assertIn("mac-address", items[0])

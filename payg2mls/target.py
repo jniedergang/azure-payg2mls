@@ -232,4 +232,6 @@ def manual_items(d):
               for x in d.get("ca_anchors", [])]
     items += ["Package %s is not installed on the target: configure its vendor repository there "
               "(prepare installs it only if a repository provides it)" % x for x in d.get("vendor_packages", [])]
+    items += ["Configuration tied to a network interface name or MAC address (the target has new MACs; "
+              "check that the interface names match): %s" % x for x in d.get("iface_bindings", [])]
     return items
