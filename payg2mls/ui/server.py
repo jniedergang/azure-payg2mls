@@ -6,6 +6,7 @@ cross-site request can act on the operator's behalf.
 """
 import hmac
 import json
+import pkgutil
 import re
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,7 +18,6 @@ from payg2mls.azure import AzError
 from payg2mls.ui.jobs import Busy, Jobs
 
 ALLOWED = {"doctor", "assess", "create-target", "compare", "prepare", "cutover", "rollback", "billing", "retire-source"}
-PAGE = Path(__file__).with_name("index.html")
 _NAME = re.compile(r"^[a-z][a-z-]*$")
 _PART = re.compile(r"^[A-Za-z0-9._()-]+$")  # Azure resource group and VM names
 
@@ -131,7 +131,7 @@ def handler(app, token):
         def _get(self, path, q):
             one = lambda k: (q.get(k) or [""])[0]
             if path == "/":
-                return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                return self._send(200, pkgutil.get_data("payg2mls.ui", "index.html"), "text/html; charset=utf-8")
             if path == "/api/session":
                 return self._send(200, {"subscription": app.sub_id(), "run_dir": str(app.run_dir)})
             if path == "/api/vms":

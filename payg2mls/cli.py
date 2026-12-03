@@ -11,6 +11,7 @@ from pathlib import Path
 
 from payg2mls import assess as assess_mod, billing, doctor, facts, health, inventory, report, repos, retire, target
 from payg2mls.azure import Az, AzError
+from payg2mls import __version__
 from payg2mls.engine import rollback as do_rollback, run_steps
 from payg2mls.guest import Guest, GuestError, Staging
 from payg2mls.plan import Step, cutover_steps
@@ -37,6 +38,7 @@ def _check_spec(spec):
 
 def _parser():
     p = argparse.ArgumentParser(prog="payg2mls", description="Move Azure RHEL PAYG VMs to SUSE MLS BYOS (blue/green).")
+    p.add_argument("--version", action="version", version="payg2mls " + __version__)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, help_):

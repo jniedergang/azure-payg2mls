@@ -1,4 +1,5 @@
 """Health checks: tcp:<host>:<port> or http(s)://..., locally or from a probe VM."""
+import ipaddress
 import socket
 import time
 import urllib.parse
@@ -16,13 +17,29 @@ def validate(spec):
     raise ValueError("health check must be tcp:<host>:<port> or an http(s) URL, got %r" % spec)
 
 
+def _direct(host):
+    """Private, loopback and link-local addresses never go through HTTP(S)_PROXY: on an
+    operator host without internet, the proxy reaches Azure, not the application's VNet."""
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def _opener(spec):
+    if _direct(urllib.parse.urlparse(spec).hostname or ""):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener()  # environment proxies and NO_PROXY apply
+
+
 def _once_local(spec):
     try:
         if spec.startswith("tcp:"):
             _, host, port = spec.split(":")
             with socket.create_connection((host, int(port)), timeout=2):
                 return True
-        with urllib.request.urlopen(spec, timeout=3) as r:
+        with _opener(spec).open(spec, timeout=3) as r:
             return 200 <= r.status < 400
     except OSError:
         return False

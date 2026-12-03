@@ -1,5 +1,6 @@
 """Collect the guest inventory and diff a source against a target."""
 import base64
+import pkgutil
 import re
 import tarfile
 from pathlib import Path
@@ -11,11 +12,13 @@ RHEL_UNITS = re.compile(r"^(rhsm|rhcd|insights|rhel-)")
 RHEL_FILES = re.compile(r"^(/boot/|/etc/(rhsm|dnf/plugins/subscription-manager|yum.repos.d/(rh-|redhat)|waagent.conf|chrony.conf))")
 SYSTEM_MOUNTS = {"/", "/boot", "/boot/efi", "/home", "/tmp", "/usr", "/var", "/var/log", "/var/log/audit",
                  "/var/tmp", "/opt", "none", "swap"}
-SCRIPT = Path(__file__).parent / "inventory" / "collect.sh"
+def collect_script():
+    """The guest inventory script; pkgutil also reads it from a zipapp (.pyz)."""
+    return pkgutil.get_data("payg2mls", "inventory/collect.sh").decode("utf-8")
 
 
 def collect(guest, staging, vm, dest_dir):
-    script = base64.b64encode(SCRIPT.read_bytes()).decode()
+    script = base64.b64encode(collect_script().encode("utf-8")).decode()
     guest.run(vm, "command -v tar >/dev/null || dnf -q -y install tar >/dev/null\n"
                   "echo %s | base64 -d > /var/tmp/payg2mls-collect.sh\n"
                   "bash /var/tmp/payg2mls-collect.sh /var/tmp/payg2mls-inv\n"

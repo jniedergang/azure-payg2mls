@@ -108,7 +108,7 @@ class CollectCleanupTest(unittest.TestCase):
         out = inventory.collect(G(), None, "vm1", Path(tempfile.mkdtemp()) / "inv")
         self.assertTrue((out / "packages").exists())
         self.assertIn("rm -rf /var/tmp/payg2mls-", calls["cleanup"])
-        self.assertNotIn("etc-changes", inventory.SCRIPT.read_text())
+        self.assertNotIn("etc-changes", inventory.collect_script())
 
 
 class AccountConflictTest(unittest.TestCase):
@@ -152,7 +152,7 @@ class OsDiskAppDirsTest(unittest.TestCase):
     def test_only_directories_backed_by_the_os_disk_are_measured(self):
         import os
         import subprocess
-        text = inventory.SCRIPT.read_text()
+        text = inventory.collect_script()
         block = text[text.index("# app-dirs begin"):text.index("# app-dirs end")]
         t = Path(tempfile.mkdtemp())
         for d in ("opt/app", "var/lib/mysql"):
@@ -221,7 +221,7 @@ class UnitOwnershipTest(unittest.TestCase):
         self.assertEqual(d["units_manual"], [])
 
     def test_collector_records_unit_owner(self):
-        self.assertIn("units-owner", inventory.SCRIPT.read_text())
+        self.assertIn("units-owner", inventory.collect_script())
 
 
 class OsAnalysisTest(unittest.TestCase):

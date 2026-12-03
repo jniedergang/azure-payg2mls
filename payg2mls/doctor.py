@@ -62,6 +62,17 @@ class Check:
     blocks: list = field(default_factory=list)  # commands this result makes impossible
 
 
+NETWORK_FIX = ("This host reaches Azure only through a proxy? Set HTTPS_PROXY (and NO_PROXY for private addresses).\n"
+               "TLS inspected by the proxy? Point REQUESTS_CA_BUNDLE at a PEM file holding the corporate CA.\n"
+               "See docs/offline-install.md")
+_NETWORK = ("ssl", "certificate", "proxy", "connection", "timed out", "name or service not known", "max retries")
+
+
+def _network_error(e):
+    text = ("%s %s" % (e.code, e.message)).lower()
+    return any(k in text for k in _NETWORK)
+
+
 def _allowed(action, perms):
     a = action.lower()
     for p in perms:
@@ -154,8 +165,12 @@ class Doctor:
                 if attempt == 1 and self.login and self._yes("Not logged in to Azure. Run 'az login' now?"):
                     self.login()
                     continue
-                self._add(Check("login", "fail", "Azure session", "not logged in (%s)" % e.code,
-                                "Run: az login   (add --use-device-code on a machine without a browser)", blocks=["all"]))
+                if _network_error(e):
+                    self._add(Check("login", "fail", "Azure session", "Azure cannot be reached (%s)" % str(e)[:160],
+                                    NETWORK_FIX, blocks=["all"]))
+                else:
+                    self._add(Check("login", "fail", "Azure session", "not logged in (%s)" % e.code,
+                                    "Run: az login   (add --use-device-code on a machine without a browser)", blocks=["all"]))
                 return False
         return False
 
