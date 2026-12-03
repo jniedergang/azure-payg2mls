@@ -56,6 +56,16 @@ def seed_run(run_dir):
     return run
 
 
+class StepRowsTest(unittest.TestCase):
+    def test_rows_follow_the_time_order_not_the_name_order(self):
+        run = seed_run(tempfile.mkdtemp())
+        run.state["steps"] = {"attach:d": {"status": "undone", "at": "2026-12-03T14:18:16Z"},
+                              "deallocate-source": {"status": "undone", "at": "2026-12-03T14:17:35Z"},
+                              "start-target": {"status": "undone", "at": "2026-12-03T14:14:19Z"},
+                              "health": {"status": "pending"}}
+        self.assertEqual([r["step"] for r in cli._steps_rows(run)], ["start-target", "deallocate-source", "attach:d", "health"])
+
+
 class CliTest(unittest.TestCase):
     def test_usage_error(self):
         with self.assertRaises(SystemExit) as e:

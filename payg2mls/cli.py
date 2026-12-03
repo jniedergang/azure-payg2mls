@@ -310,7 +310,10 @@ def _assess_card(a):
 
 
 def _steps_rows(run):
-    return [dict(step=k, **{x: v.get(x) for x in ("status", "at", "error")}) for k, v in run.state["steps"].items()]
+    """In the order the steps last changed (state.json may store them sorted by name): a
+    rollback report then reads in the order the undo ran."""
+    rows = [dict(step=k, **{x: v.get(x) for x in ("status", "at", "error")}) for k, v in run.state["steps"].items()]
+    return sorted(rows, key=lambda r: r["at"] or "~")
 
 
 def _steps_card(run, ok_, done_label, what):
