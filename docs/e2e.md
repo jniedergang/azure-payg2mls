@@ -54,9 +54,11 @@ The tool run is longer than the outage: it includes stopping the target services
 | Scenario | Cutover downtime | Rollback downtime | Tool run (cutover / rollback) |
 |---|---|---|---|
 | multi (direct-ip, 2 NICs, 3 IP configurations) | 247 s | 296 s | 358 s / 361 s |
+| multi, `add-nic-a` then `ORDER=1` (3 NICs, 4 IP configurations, Azure order differs from name order) | 197 s | 278 s | 309 s / 343 s |
 
 - Every address answered from the client exactly as on the source before the cutover, after it and after the rollback (the address of the second NIC does not answer from the first subnet on either VM: guest routing, see azure-behaviours.md).
 - Each address kept its guest interface name: eth0 = 10.0.0.70, 10.0.0.71 and eth1 = 10.0.2.70 on the source before, on the target after the cutover.
+- With a third NIC `mn-src-a-nic` placed after `mn-src-nic1` in the VM list (so before it by name): the guest names them in the Azure order (eth1 = nic1, eth2 = a-nic), the target's extra NICs come up in the order the tool adds them, and after the cutover eth1 = 10.0.2.70 and eth2 = 10.0.2.80 on the target as on the source. Pairing by name would have put 10.0.2.80 on eth1. D2s_v5 and D4s_v5 accept two NICs only; the scenario resizes the source to D8s_v5.
 - The first run stopped at the parking step of the second NIC on `SecondaryNetworkInterfaceInUseCannotChangePrivateIPAddress`; its rollback restored the source. Both VMs are now deallocated around the address changes, hence the longer outage. A second run was refused by the health check because the bench application's httpd configuration, listed for manual review, had not been ported to the target; again rolled back automatically.
 
 Not covered by the bench yet: `create-target` from the catalogue image (needs the offer terms accepted on the subscription), and `billing` / `retire-source` on a real source.
