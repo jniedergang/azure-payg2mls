@@ -10,7 +10,7 @@ Not an official SUSE product.
 
 1. Requirements: Python 3.9+ and the `az` CLI, logged in (`az login`). Accept the MLS offer terms once on the subscription (needs subscription-level rights):
    `az vm image terms accept --urn susellc:suse-mls-9-byos:gen2:latest`
-2. Install: `pip install git+https://github.com/jniedergang/payg2mls`, then check the environment:
+2. Install: `pip install git+https://github.com/jniedergang/azure-payg2mls`, then check the environment:
    `payg2mls doctor --vm my-rg/my-vm`
    (tools, Azure session, subscription, resource providers, rights on every resource group involved, offer terms, run-command; offers to fix what it can, and tells who to ask for the rest)
 3. Assess: `payg2mls assess --vm my-rg/my-vm`, then open `runs/<subscription>/my-rg/my-vm/assess.html`
