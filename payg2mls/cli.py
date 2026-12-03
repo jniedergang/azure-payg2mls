@@ -198,15 +198,51 @@ def cmd_assess(args, az, run, rg, name, confirm):
     inv = inventory.load(inv_dir)
     a = assess_mod.evaluate(f, inv, args.app_stop_start)
     run.put("assessment", a)
-    h, _ = report.write(run.dir, "assess", "payg2mls assessment: %s" % name, [
+    h, _ = report.write(run.dir, "assess", "Assessment of %s" % name, [
         ("Verdict", "%s, target offer %s, cutover path %s, estimated downtime %d s"
-         % (a["verdict"], a["mls_offer"], a["path"], a["estimate_s"])),
-        ("Blockers", a["blockers"]), ("Warnings", a["warnings"]), ("VM", a["summary"]),
+         % (a["verdict"], a["mls_offer"], a["path"], a["estimate_s"]), "details"),
+        ("Blockers", a["blockers"], "danger"), ("Warnings", a["warnings"], "warning"), ("VM", a["summary"]),
         ("Data disks", f["data_disks"] or []), ("Network", [dict(nic=n["name"], nsg=n.get("nsg_id"), accelerated_networking=n.get("accelerated_networking"), **c)
                      for n in f["nics"] for c in n["ipconfigs"]]),
-        ("Application Gateway pools by IP", f["appgw_ip_pools"]), ("Guest", {"os": inv["os"], "pacemaker": inv["pacemaker"]})])
+        ("Application Gateway pools by IP", f["appgw_ip_pools"], "details"),
+        ("Guest", {"os": inv["os"], "pacemaker": inv["pacemaker"]}, "details")],
+        summary=_assess_card(a), meta=["resource group %s" % rg])
     _out(args, a, "Report: %s\nBlockers: %d, warnings: %d" % (h, len(a["blockers"]), len(a["warnings"])))
     return 1 if a["blockers"] else 0
+
+
+def diff_rows(d):
+    """One row per inventory difference, for the compare report."""
+    return [{"difference": k.replace("_", " "), "count": len(v) if isinstance(v, list) else v,
+             "items": v if isinstance(v, list) else "not replayed (image packages)"} for k, v in d.items()]
+
+
+def _assess_card(a):
+    if a["blockers"]:
+        status, label = "bad", "%d blocker%s to resolve before the cutover" % (len(a["blockers"]), "s" * (len(a["blockers"]) > 1))
+    elif a["verdict"] != "rhel-payg":
+        status, label = "warn", "Not a Red Hat PAYG image: no Red Hat meter is expected"
+    else:
+        status, label = "ok", "Ready for a blue/green cutover"
+    return {"status": status, "label": label, "facts": [
+        ("Source image", a["verdict"]), ("Target offer", a["mls_offer"]), ("Cutover path", a["path"]),
+        ("Estimated downtime", "about %d s" % a["estimate_s"]), ("Warnings", len(a["warnings"]))]}
+
+
+def _steps_rows(run):
+    return [dict(step=k, **{x: v.get(x) for x in ("status", "at", "error")}) for k, v in run.state["steps"].items()]
+
+
+def _steps_card(run, ok_, done_label, what):
+    rows = _steps_rows(run)
+    failed = [r["step"] for r in rows if r["status"] == "failed"]
+    label = done_label if ok_ else "%s stopped%s" % (what, " at %s" % failed[0] if failed else "")
+    t = run.get("target") or {}
+    return {"status": "ok" if ok_ else "bad", "pill": "Done" if ok_ else "Stopped", "label": label, "facts": [
+        ("Path", (run.get("assessment") or {}).get("path")), ("Target", t.get("name")),
+        ("Services", run.get("services")),
+        ("Steps", "%d of %d %s" % (sum(r["status"] in ("done", "undone") for r in rows), len(rows),
+                                   "done" if what == "Cutover" else "settled"))]}
 
 
 def _slim(f):
@@ -277,9 +313,17 @@ def cmd_compare(args, az, run, rg, name, confirm):
     if d is None:
         print("staging storage account creation refused", file=sys.stderr)
         return 1
-    sections = [(k, v if isinstance(v, list) else str(v)) for k, v in d.items()]
-    sections.append(("Manual review", target.manual_items(d)))
-    h, _ = report.write(run.dir, "compare", "payg2mls compare: %s" % name, sections)
+    manual = target.manual_items(d)
+    sections = [("Manual review", manual, "warning")]
+    sections.append(("Differences", diff_rows(d)))
+    replay = sum(len(d.get(k) or []) for k in ("packages_added", "units", "users", "groups", "fstab", "firewall", "cron", "sysctl"))
+    card = {"status": "warn" if manual else "ok",
+            "label": "%d item%s for prepare to replay, %d to review by hand" % (replay, "s" * (replay != 1), len(manual)),
+            "facts": [("Target", run.get("target")["name"]), ("Packages to add", len(d.get("packages_added") or [])),
+                      ("Firewall openings", len(d.get("firewall") or [])), ("Local users", len(d.get("users") or [])),
+                      ("Ports on source only", len(d.get("ports") or []))]}
+    h, _ = report.write(run.dir, "compare", "Comparison of %s and its target" % name, sections,
+                        summary=card, meta=["resource group %s" % rg])
     _out(args, d, "Report: %s\nGaps: %s" % (h, "yes" if inventory.has_gaps(d) else "none"))
     return 0
 
@@ -373,8 +417,9 @@ def cmd_cutover(args, az, run, rg, name, confirm):
     run.put("park_ip", park)
     steps = _plan(run, services, park)
     ok_ = run_steps(run, steps, _executor(args, az, rg), confirm)
-    h, _ = report.write(run.dir, "cutover", "payg2mls cutover: %s" % name,
-                 [("Steps", [dict(step=k, **{x: v.get(x) for x in ("status", "at", "error")}) for k, v in run.state["steps"].items()])])
+    h, _ = report.write(run.dir, "cutover", "Cutover of %s" % name, [("Steps", _steps_rows(run), "steps")],
+                        summary=_steps_card(run, ok_, "Cutover complete: the service runs on the target", "Cutover"),
+                        meta=["resource group %s" % rg])
     run.put("plan_path", str(h))
     _out(args, {"ok": ok_, "report": str(h), "estimated_downtime_s": a["estimate_s"]},
          "Cutover %s. Report: %s" % ("done" if ok_ else "stopped", h))
@@ -395,9 +440,12 @@ def cmd_rollback(args, az, run, rg, name, confirm):
     if ok_ and args.check and not getattr(az, "dry_run", False):
         healthy = health.check(args.check, guest=Guest(az, rg), probe_vm=args.probe_vm)
         run.log("source health after rollback: %s" % ("up" if healthy else "DOWN"))
-    h, _ = report.write(run.dir, "rollback", "payg2mls rollback: %s" % name,
-                 [("Steps", [dict(step=k, **{x: v.get(x) for x in ("status", "at", "error")}) for k, v in run.state["steps"].items()]),
-                  ("Source health", {None: "not checked", True: "up", False: "DOWN"}[healthy])])
+    card = _steps_card(run, ok_ and healthy is not False, "Rollback complete: the service runs on the source", "Rollback")
+    card["facts"].append(("Source health", {None: "not checked", True: "up", False: "DOWN"}[healthy]))
+    h, _ = report.write(run.dir, "rollback", "Rollback of %s" % name,
+                        [("Steps", _steps_rows(run), "steps"),
+                         ("Source health", {None: "not checked", True: "up", False: "DOWN"}[healthy])],
+                        summary=card, meta=["resource group %s" % rg])
     _out(args, {"ok": ok_, "health": healthy, "report": str(h)},
          "Rollback %s%s. Report: %s" % ("done" if ok_ else "stopped",
                                         "" if healthy is None else ", source health %s" % ("up" if healthy else "DOWN"), h))
@@ -408,7 +456,14 @@ def cmd_billing(args, az, run, rg, name, confirm):
     rows = billing.query(az, run.state["subscription"], rg, args.since)
     t = run.get("target") or {}
     verdicts = [billing.verdict(rows, name)] + ([billing.verdict(rows, t["name"])] if t else [])
-    report.write(run.dir, "billing", "payg2mls billing: %s" % name, [("Verdict", verdicts), ("Rows", rows or [])])
+    billed = [v["vm"] for v in verdicts if v["billed"]]
+    card = {"status": "bad" if billed else "ok",
+            "pill": "Billed" if billed else "Clear",
+            "label": "Red Hat meter still billed for %s" % ", ".join(billed) if billed else "No Red Hat meter billed",
+            "facts": [(v["vm"], "%.2f billed to Red Hat" % v["red_hat_cost"] if v["billed"] else "no Red Hat meter")
+                      for v in verdicts] + [("Since", args.since), ("Cost rows", len(rows or []))]}
+    report.write(run.dir, "billing", "Billing check for %s" % name, [("Verdict", verdicts), ("Rows", rows or [], "details")],
+                 summary=card, meta=["resource group %s" % rg])
     _out(args, verdicts, "\n".join("%s: Red Hat meter %s (%.2f)" % (v["vm"], "BILLED" if v["billed"] else "none", v["red_hat_cost"]) for v in verdicts))
     return 0
 

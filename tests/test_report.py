@@ -18,6 +18,58 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("http://", html.replace("http://www.w3.org", ""))  # self-contained
         self.assertEqual(json.loads(j.read_text())["sections"]["Verdict"], "rhel-payg")
 
+    def _page(self, sections, **kw):
+        d = Path(tempfile.mkdtemp())
+        h, j = report.write(d, "r", "Report", sections, **kw)
+        return h.read_text(), json.loads(j.read_text())
+
+    def test_summary_card(self):
+        page, data = self._page([("Blockers", [], "danger")], summary={
+            "status": "bad", "label": "Blocked", "facts": [("Cutover path", "direct-ip"), ("Downtime", "120 s")]})
+        self.assertIn("pill bad", page)
+        self.assertIn("Blocked", page)
+        self.assertIn("<dt>Cutover path</dt><dd>direct-ip</dd>", page)
+        self.assertEqual(data["summary"]["label"], "Blocked")
+        self.assertEqual(data["sections"]["Blockers"], [])
+
+    def test_issue_lists(self):
+        page, _ = self._page([("Blockers", ["Pacemaker <cluster>"], "danger"), ("Warnings", [], "warning")])
+        self.assertIn("issues danger", page)
+        self.assertIn("Pacemaker &lt;cluster&gt;", page)
+        self.assertIn("No warnings", page)
+
+    def test_arm_ids_are_shortened_with_the_full_id_on_hover(self):
+        arm = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/app-nsg"
+        page, data = self._page([("Network", [{"nic": "app-nic", "nsg": arm, "public_ip": None}])])
+        self.assertIn('<span title="%s">app-nsg</span>' % arm, page)
+        self.assertIn("<span class='none'>none</span>", page)
+        self.assertEqual(data["sections"]["Network"][0]["nsg"], arm)  # JSON keeps the full value
+
+    def test_child_resource_keeps_its_parent(self):
+        pool = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.Network/loadBalancers/app-lb/backendAddressPools/web"
+        page, _ = self._page([("Pools", [pool])])
+        self.assertIn(">app-lb/web</span>", page)
+
+    def test_pill_text_can_be_set(self):
+        page, _ = self._page([], summary={"status": "ok", "pill": "Done", "label": "Cutover complete"})
+        self.assertIn("<span class='pill ok'>Done</span>", page)
+
+    def test_details_are_collapsed(self):
+        page, _ = self._page([("Rows", [{"a": 1}, {"a": 2}], "details")])
+        self.assertIn("<details><summary>Rows <span class='count'>2</span></summary>", page)
+
+    def test_step_timeline(self):
+        page, _ = self._page([("Steps", [
+            {"step": "attach-disk", "status": "done", "at": "2026-12-03T10:00:00Z", "error": None},
+            {"step": "move-ip", "status": "done", "at": "2026-12-03T10:01:05Z", "error": None},
+            {"step": "health", "status": "failed", "at": "2026-12-03T10:01:35Z", "error": "HTTP 502"}], "steps")])
+        self.assertIn("<ol class='steps'>", page)
+        self.assertIn("1 min 5 s", page)
+        self.assertIn("30 s", page)
+        self.assertIn("HTTP 502", page)
+        self.assertIn("pill bad", page)
+        self.assertIn("1 min 35 s", page)  # first to last step
+
     def test_non_ascii_under_an_ascii_locale(self):
         # PRETTY_NAME, user names or paths may be non-ASCII; the operator's locale may not be UTF-8
         import os

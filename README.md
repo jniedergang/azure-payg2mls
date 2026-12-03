@@ -45,6 +45,46 @@ Two cutover paths, chosen by `assess`:
 
 Measured on the end-to-end bench with one data disk: 1 to 2 minutes of client-visible outage on every path (see [docs/e2e.md](docs/e2e.md)).
 
+```mermaid
+flowchart LR
+    A[assess] --> B[create-target<br/>or --adopt]
+    B --> C[compare]
+    C --> D[prepare]
+    D --> E[cutover]
+    E -->|health check fails<br/>or operator decides| F[rollback]
+    E -->|validated| G[retire-source]
+    G --> H[billing]
+```
+
+Front-end cutover, in the order the steps run (clients only lose service between "source stops" and "target starts"):
+
+```mermaid
+sequenceDiagram
+    participant LB as Load balancer
+    participant S as Source (RHEL PAYG)
+    participant T as Target (MLS BYOS)
+    T->>T: stop services
+    T->>LB: join backend pool (probe still fails)
+    S->>S: stop services, unmount data disks
+    S-->>T: data disks detached, then attached
+    T->>T: mount disks, start services
+    LB->>T: probe passes, traffic flows
+    Note over T: health check
+    S->>LB: leave backend pool
+```
+
+## Reports
+
+Every command writes a self-contained HTML page (no external assets, opens offline) and a JSON file with the raw values in the run directory. The screenshots below come from fictional data rendered by `docs/demo/make_reports.py`.
+
+| Assessment | Blocked assessment |
+|---|---|
+| [![Assessment report](docs/images/report-assess.png)](docs/images/report-assess.png) | [![Blocked assessment](docs/images/report-assess-blocked.png)](docs/images/report-assess-blocked.png) |
+| **Comparison of source and target** | **Cutover timeline** |
+| [![Compare report](docs/images/report-compare.png)](docs/images/report-compare.png) | [![Cutover report](docs/images/report-cutover.png)](docs/images/report-cutover.png) |
+
+ARM IDs are shortened to the resource name; hover to see the full ID. Raw sections are collapsed.
+
 ## What it does not do (v1)
 
 - Pacemaker clusters, including SAP HANA: detected and reported as blocking. MLS HA needs the High Availability extension subscription.
