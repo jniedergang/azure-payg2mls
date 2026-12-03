@@ -43,5 +43,29 @@ for d in /opt/* /srv/* /home/* /var/lib/*; do
   du -sb --one-file-system "$d"
 done 2>/dev/null | sort -rn | head -50 > "$out/app-dirs"
 # app-dirs end
+# os-analysis begin: what a package list does not show
+rpm -qa --qf '%{NAME}\t%{VENDOR}\n' | grep -v -E '^gpg-pubkey' | grep -v -P '\t(Red Hat, Inc\.|\(none\))$' | sort -u > "$out/packages-vendor"
+rpm -qa --qf '[%{FILENAMES}\n]' 2>/dev/null | sort -u > "$out/.owned"
+# per directory of /opt, /srv, /usr/local on the OS disk: "<dir> <files no package owns> <bytes>"
+for d in /opt/* /srv/* /usr/local/*; do
+  [ -d "$d" ] && [ ! -L "$d" ] || continue
+  [ -z "$osdisk" ] || [ "$(disk_of "$d")" = "$osdisk" ] || continue
+  find "$d" -xdev -type f 2>/dev/null | sort | comm -23 - "$out/.owned" > "$out/.local"
+  n=$(wc -l < "$out/.local"); [ "$n" -gt 0 ] || continue
+  b=$(tr '\n' '\0' < "$out/.local" | du -cb --files0-from=- 2>/dev/null | tail -1 | cut -f1)
+  echo "$d $n ${b:-0}"
+done > "$out/local-files"
+# Python modules installed by pip (metadata directory owned by no package)
+for m in /usr/lib*/python3*/site-packages/*.*-info /usr/local/lib*/python3*/site-packages/*.*-info; do
+  [ -e "$m" ] || continue
+  grep -qxF "$m" "$out/.owned" && continue
+  b=${m##*/}; b=${b%.dist-info}; echo "${b%.egg-info}"
+done | sort -u > "$out/pip"
+rm -f "$out/.owned" "$out/.local"
+for e in podman docker; do command -v $e >/dev/null 2>&1 || continue
+  $e ps -a --format '{{.Names}} {{.Image}} {{.Status}}' 2>/dev/null | sed "s/^/$e /"
+done > "$out/containers"
+ls -1 /etc/pki/ca-trust/source/anchors/ 2>/dev/null > "$out/ca-anchors"
+# os-analysis end
 if rpm -q pacemaker corosync >/dev/null 2>&1 || systemctl is-active -q pacemaker 2>/dev/null; then echo yes; else echo no; fi > "$out/pacemaker"
 exit 0

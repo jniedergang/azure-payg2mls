@@ -41,7 +41,7 @@ All commands take `--vm <resource-group>/<name>` (the source) and work inside a 
 |---|---|---|
 | `assess` | Collect facts and the guest inventory, write `assess.html` and `assess.json` | No |
 | `create-target` | Create the MLS VM (same size, zone, subnet, security type, NIC security group, application security groups, accelerated networking) on a parking IP, then run the customer registration script inside it (SUMA/RMT); or `--adopt` an MLS VM created elsewhere in the same subnet | Yes, after confirmation |
-| `compare` | Inventory source and target, write `compare.html` / `.json` | No |
+| `compare` | Inventory source and target, write `compare.html` / `.json`: packages, accounts, units, files, mounts, ports, firewall, cron, sysctl, and what a package list does not show (files no package owns under `/opt`, `/srv`, `/usr/local` on the OS disk, pip modules, containers, SELinux mode and local customizations, trusted CA anchors, packages from vendors other than Red Hat) | No |
 | `prepare` | Replay safe items on the target: packages added after first boot, local users and groups with the same UID/GID (clashes go to manual review), crontabs, sysctl drop-ins, firewalld openings, units shipped by added packages or by no package, the source fstab entries of the data disks with `nofail` added. Modified `/etc` files and image-default units are listed for review, never copied | Guest only, after confirmation |
 | `cutover` | Pre-checks, then the move (see Cutover), with a health check and timings | Yes, each step confirmed (`--yes` to run unattended) |
 | `rollback` | Reverse of the recorded cutover steps | Yes, confirmed |

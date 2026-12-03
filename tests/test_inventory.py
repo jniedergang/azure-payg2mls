@@ -222,3 +222,53 @@ class UnitOwnershipTest(unittest.TestCase):
 
     def test_collector_records_unit_owner(self):
         self.assertIn("units-owner", inventory.SCRIPT.read_text())
+
+
+class OsAnalysisTest(unittest.TestCase):
+    """What a package diff does not see: files outside packages, pip modules, containers,
+    SELinux customizations, CA anchors, packages from third-party vendors."""
+    def inv(self, root, **files):
+        return inventory.load(write_inv(Path(tempfile.mkdtemp()) / root, **files))
+
+    def setUp(self):
+        self.src = self.inv("src", **{
+            "packages": "bash\nhttpd\nzabbix-agent\n",
+            "local-files": "/opt/app 120 5242880\n/usr/local/bin 3 4096\n",
+            "pip": "requests-2.31.0\nPyYAML-6.0.1\n",
+            "containers": "podman web docker.io/library/nginx:1.27 Up 3 days\n",
+            "selinux": "Enforcing\nhttpd_can_network_connect (on , on) Allow httpd to can network connect\n"
+                       "/data/www(/.*)? all files system_u:object_r:httpd_sys_content_t:s0\n",
+            "ca-anchors": "corp-root.pem\n",
+            "packages-vendor": "zabbix-agent\tZabbix LLC\nbash\tRed Hat, Inc.\n"})
+        self.dst = self.inv("dst", **{
+            "packages": "bash\n", "local-files": "/usr/local/bin 3 4096\n", "pip": "requests-2.32.0\n",
+            "selinux": "Permissive\n", "packages-vendor": ""})
+        self.d = inventory.diff(self.src, self.dst)
+
+    def test_files_outside_packages_by_directory(self):
+        self.assertEqual(self.d["local_files"], ["/opt/app: 120 files, 5.0 MiB"])
+
+    def test_pip_modules_by_name(self):
+        self.assertEqual(self.d["pip"], ["PyYAML-6.0.1"])  # requests is there, in another version
+
+    def test_containers_selinux_anchors_vendors(self):
+        self.assertEqual(self.d["containers"], ["podman web docker.io/library/nginx:1.27 Up 3 days"])
+        self.assertEqual(self.d["selinux"], ["mode: Enforcing on the source, Permissive on the target",
+                                             "httpd_can_network_connect (on , on) Allow httpd to can network connect",
+                                             "/data/www(/.*)? all files system_u:object_r:httpd_sys_content_t:s0"])
+        self.assertEqual(self.d["ca_anchors"], ["corp-root.pem"])
+        self.assertEqual(self.d["vendor_packages"], ["zabbix-agent (Zabbix LLC)"])
+        self.assertTrue(inventory.has_gaps(self.d))
+
+    def test_aligned_and_older_inventories(self):
+        self.assertFalse(inventory.has_gaps(inventory.diff(self.src, self.src)))
+        old = self.inv("old")  # collected before these files existed
+        d = inventory.diff(old, old)
+        self.assertEqual([d[k] for k in ("local_files", "pip", "containers", "selinux", "ca_anchors", "vendor_packages")], [[]] * 6)
+
+    def test_manual_review_lists_them(self):
+        from payg2mls.target import manual_items
+        base = {k: [] for k in ("etc_files", "system_users", "ports", "fstab")}
+        items = "\n".join(manual_items(dict(base, **self.d)))
+        for needle in ("/opt/app", "PyYAML", "nginx", "SELinux", "corp-root.pem", "Zabbix LLC"):
+            self.assertIn(needle, items)

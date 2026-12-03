@@ -43,7 +43,8 @@ def load(inv_dir):
         if not (inv_dir / name).exists():
             raise ValueError("inventory incomplete: %s missing in %s" % (name, inv_dir))
     files = ["packages", "packages-added", "units-enabled", "users", "groups", "system-users", "etc-modified",
-             "etc-unowned", "fstab", "listening", "firewall-open", "cron", "sysctl", "app-dirs", "units-owner"]
+             "etc-unowned", "fstab", "listening", "firewall-open", "cron", "sysctl", "app-dirs", "units-owner",
+             "local-files", "pip", "containers", "selinux", "ca-anchors", "packages-vendor"]
     inv = {f: _lines(inv_dir / f) for f in files}
     inv["os"] = (inv_dir / "os-release").read_text(encoding="utf-8", errors="replace").strip()
     inv["version"] = (inv_dir / "version-id").read_text(encoding="utf-8", errors="replace").strip()
@@ -87,6 +88,12 @@ def diff(src, dst):
         "firewall": _missing(src["firewall-open"], dst["firewall-open"]),
         "cron": [],
         "sysctl": _missing(src["sysctl"], dst["sysctl"]),
+        "local_files": _local_files(src["local-files"], dst["local-files"]),
+        "pip": sorted(p for p in src["pip"] if _pip_name(p) not in {_pip_name(x) for x in dst["pip"]}),
+        "containers": _containers(src["containers"], dst["containers"]),
+        "selinux": _selinux(src["selinux"], dst["selinux"]),
+        "ca_anchors": _missing(src["ca-anchors"], dst["ca-anchors"]),
+        "vendor_packages": _vendor_packages(src, dst),
     }
     # name or id already taken on the target with another pairing: replaying would fail or
     # merge two identities, so these go to manual review
@@ -125,6 +132,52 @@ def diff(src, dst):
         if miss:
             d["cron"].append({"user": user, "lines": miss})
     return d
+
+
+def _local_files(src, dst):
+    """Directories holding files that no package owns, missing or with fewer files on the target."""
+    def parse(lines):
+        out = {}
+        for l in lines:
+            p = l.rsplit(None, 2)
+            if len(p) == 3 and p[1].isdigit() and p[2].isdigit():
+                out[p[0]] = (int(p[1]), int(p[2]))
+        return out
+    s, t = parse(src), parse(dst)
+    return ["%s: %d files, %.1f MiB" % (d, n, b / (1 << 20)) for d, (n, b) in sorted(s.items())
+            if t.get(d, (0, 0))[0] < n]
+
+
+def _pip_name(entry):
+    return entry.rsplit("-", 1)[0].lower().replace("_", "-")
+
+
+def _selinux(src, dst):
+    """Mode difference, then local customizations (booleans, file contexts, ports) the target lacks, in source order."""
+    out = []
+    smode, tmode = (src[:1] or [""])[0], (dst[:1] or [""])[0]
+    if smode and tmode and smode != tmode:
+        out.append("mode: %s on the source, %s on the target" % (smode, tmode))
+    have = set(dst[1:])
+    out += [l for l in dict.fromkeys(src[1:]) if l not in have and not l.startswith("SELinux ")]
+    return out
+
+
+def _containers(src, dst):
+    """Containers of the source (engine, name, image, status) with no container of the same engine and name on the target."""
+    key = lambda l: tuple(l.split()[:2])
+    have = {key(l) for l in dst}
+    return [l for l in src if key(l) not in have]
+
+
+def _vendor_packages(src, dst):
+    present = set(dst["packages"])
+    out = []
+    for l in src["packages-vendor"]:
+        name, _, vendor = l.partition("\t")
+        if name not in present and vendor and vendor not in ("Red Hat, Inc.", "(none)"):
+            out.append("%s (%s)" % (name, vendor))
+    return sorted(out)
 
 
 def has_gaps(d):

@@ -61,7 +61,10 @@ def main(out):
          "units_manual": ["tuned.service"], "users": ["appsvc:1500"], "users_conflict": [], "groups": ["appsvc:1500"],
          "groups_conflict": [], "system_users": ["apache"], "etc_files": ["/etc/httpd/conf.d/app.conf"],
          "fstab": ["UUID=1b2c... /data xfs defaults,nofail 0 0"], "ports": ["tcp/8443"], "firewall": ["http", "https"],
-         "cron": ["appsvc: 15 2 * * * /opt/app/bin/purge"], "sysctl": ["vm.swappiness = 10"]}
+         "cron": ["appsvc: 15 2 * * * /opt/app/bin/purge"], "sysctl": ["vm.swappiness = 10"],
+         "local_files": ["/opt/app: 318 files, 84.2 MiB"], "pip": ["PyYAML-6.0.1"], "containers": [],
+         "selinux": ["httpd_can_network_connect (on , on)"], "ca_anchors": ["corp-root-ca.pem"],
+         "vendor_packages": ["zabbix-agent (Zabbix LLC)"]}
     from payg2mls import target
     manual = target.manual_items(d)
     report.write(out, "compare", "Comparison of app01 and its target",

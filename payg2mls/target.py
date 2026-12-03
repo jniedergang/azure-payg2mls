@@ -221,4 +221,15 @@ def manual_items(d):
     items += ["Port %s listens on the source only (check after cutover)" % p for p in d["ports"]]
     items += ["fstab entry has too few fields to replay automatically, add manually: %s" % l
               for l in d["fstab"] if len(l.split()) < 4]
+    items += ["Files no package owns, on the OS disk: %s; copy them or reinstall the software that wrote them" % x
+              for x in d.get("local_files", [])]
+    items += ["Python module %s was installed with pip, not as a package: reinstall it on the target" % x
+              for x in d.get("pip", [])]
+    items += ["Container %s: install the container engine on the target and recreate it (image, volumes, unit)" % x
+              for x in d.get("containers", [])]
+    items += ["SELinux customization missing on the target: %s" % x for x in d.get("selinux", [])]
+    items += ["Trusted CA certificate %s (/etc/pki/ca-trust/source/anchors): copy it, then run update-ca-trust" % x
+              for x in d.get("ca_anchors", [])]
+    items += ["Package %s is not installed on the target: configure its vendor repository there "
+              "(prepare installs it only if a repository provides it)" % x for x in d.get("vendor_packages", [])]
     return items
