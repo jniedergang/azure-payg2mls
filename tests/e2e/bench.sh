@@ -103,6 +103,10 @@ every_ip() { # curl each service address of the multi-NIC source from the client
   guest "$CLIENT" "for ip in $MSVC; do printf '%s:%s ' \$ip \$(curl -s -o /dev/null -m 3 -w %{http_code} http://\$ip/); done; echo"
 }
 
+ifaces() { # vm: "ethX=address,address" per guest interface carrying IPv4, to check that each address keeps its interface name
+  guest "$1" "ip -4 -o addr show scope global | awk '{split(\$4,a,\"/\"); m[\$2]=m[\$2] (m[\$2]?\",\":\"\") a[1]} END{for(i in m) printf \"%s=%s \", i, m[i]; print \"\"}'"
+}
+
 client_vm() {
   az vm show -g "$RG" -n "$CLIENT" -o none 2>/dev/null || az vm create -g "$RG" -l "$LOC" -n "$CLIENT" --image "$URN" \
     --admin-username azureuser --ssh-key-values "$KEY" --vnet-name "$VNET" --subnet "$SNET" --public-ip-address "" \
@@ -176,7 +180,9 @@ case "${1:?setup|direct-ip|lb|appgw|setup-multi|multi|cleanup}" in
     sleep 10; say "source answers on: $(every_ip)"
     ;;
   multi)
-    run="$RUN/multi"; rm -rf "$run"; read -r ip1 _ <<< "$MSVC"
+    run="$RUN/multi"; read -r ip1 _ <<< "$MSVC"
+    if [[ -n ${REUSE:-} ]]; then say "== multi: reusing the assessment and target of $run"; else
+    rm -rf "$run"
     say "== multi: assess"
     $P assess --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: assess"; exit 1; }
     say "== multi: create-target (plan-less RHEL image: the bench cannot accept the MLS offer terms)"
@@ -198,15 +204,17 @@ print("target pairs:", [(p["src_nic"], p["src_ipconfig"], p["nic"], p["ipconfig"
 PY
     $P compare --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: compare"; exit 1; }
     $P prepare --vm "$RG/$MSRC" --run-dir "$run" --yes || { echo "FAIL multi: prepare"; exit 1; }
+    fi
     say "before: $(every_ip)"
+    say "source interfaces: $(ifaces "$MSRC")"
     probe "$ip1"; sleep 5
     say "== multi: cutover"; t0=$(date +%s)
     $P cutover --vm "$RG/$MSRC" --run-dir "$run" --yes --services httpd --probe-vm "$CLIENT" --park-ip "$MPARK" --check "http://$ip1/" \
-      || { echo "FAIL multi: cutover"; exit 1; }
+      || { echo "FAIL multi: cutover"; $P rollback --vm "$RG/$MSRC" --run-dir "$run" --yes --probe-vm "$CLIENT" --check "http://$ip1/"; exit 1; }
     say "multi cutover: tool run $(( $(date +%s) - t0 )) s"; sleep 20
     echo "RESULT multi cutover downtime: $(downtime) s"
     say "after cutover: $(every_ip)"
-    guest "$MSRC-mls" "hostname; ip -4 -br addr show"
+    say "target interfaces: $(ifaces "$MSRC-mls")"
     probe "$ip1"; sleep 5
     say "== multi: rollback"; t0=$(date +%s)
     $P rollback --vm "$RG/$MSRC" --run-dir "$run" --yes --probe-vm "$CLIENT" --check "http://$ip1/" || { echo "FAIL multi: rollback"; exit 1; }

@@ -5,6 +5,7 @@ OS_DISK_DATA_LIMIT = 1 << 30  # 1 GiB in an application directory on the OS disk
 DIRECT_IP_S = 120             # e2e bench 2026-12-03: 83 to 89 s client-visible (two IP changes, reboots)
 FRONTEND_DISKS_S = 120        # e2e bench: 93 to 98 s, data disks move while the application is stopped
 FRONTEND_S = 30               # no data disk: only the backend pool switch
+SECONDARY_NIC_S = 120         # direct-IP with several NICs: deallocate both VMs, start the target; not measured yet
 EXTRA_IP_S = 15               # per extra IP configuration on the direct-IP path (two more IP updates); not measured yet
 
 
@@ -58,7 +59,7 @@ def evaluate(f, inv, app_stop_start_s=60):
                     warnings.append("%s/%s is in no front end pool: the front-end path leaves its address on the source "
                                     "and the target keeps its own" % (n["name"], c["name"]))
     if path == "direct-ip":
-        estimate = app_stop_start_s + DIRECT_IP_S + EXTRA_IP_S * max(0, count - 1)
+        estimate = app_stop_start_s + DIRECT_IP_S + EXTRA_IP_S * max(0, count - 1) + SECONDARY_NIC_S * (len(f["nics"]) > 1)
     else:
         estimate = app_stop_start_s + (FRONTEND_DISKS_S if f["data_disks"] else FRONTEND_S)
     nic, ipc = layout(f["nics"])[0] if f["nics"] else ({}, {})

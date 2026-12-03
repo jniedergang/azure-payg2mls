@@ -85,3 +85,14 @@ class CollectTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LayoutTest(unittest.TestCase):
+    def test_nics_follow_the_vm_list_order_ip_configurations_their_name(self):
+        from payg2mls.facts import layout
+        ipc = lambda n, p: {"name": n, "primary": p}
+        nics = [{"name": "nic-z", "primary": False, "ipconfigs": [ipc("b", False), ipc("a", True)]},
+                {"name": "nic-p", "primary": True, "ipconfigs": [ipc("y", False), ipc("p", True), ipc("x", False)]},
+                {"name": "nic-a", "primary": False, "ipconfigs": [ipc("c", True)]}]
+        self.assertEqual([(n["name"], c["name"]) for n, c in layout(nics)],
+                         [("nic-p", "p"), ("nic-p", "x"), ("nic-p", "y"), ("nic-z", "a"), ("nic-z", "b"), ("nic-a", "c")])

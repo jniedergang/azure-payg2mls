@@ -63,12 +63,20 @@ def cutover_steps(f, target, services, park_ip, path):
         if len(parks) != len(pr):
             raise ValueError("direct-ip needs one parking IP per IP configuration: %d given, %d needed" % (len(parks), len(pr)))
         s += [pip_step(nic, ipc, snic, tnic) for nic, ipc, snic, tnic, _ in pr if ipc["public_ip_id"]]
+        # Azure refuses to change the address of a secondary NIC of a running VM: both VMs are
+        # deallocated around the address changes (the source is already out of service)
+        secondary = len(f["nics"]) > 1
+        if secondary:
+            s += [Step("deallocate-source", "vm-deallocate", {"vm": src}, "vm-start", {"vm": src}),
+                  Step("deallocate-target", "vm-deallocate", {"vm": tgt}, "vm-start", {"vm": tgt})]
         for (nic, ipc, snic, _, _), park in zip(pr, parks):
             s.append(Step("ip-park-source" + sfx(nic, ipc), "set-ip", dict(snic, vm=src, ip=park),
                           "set-ip", dict(snic, vm=src, ip=ipc["private_ip"])))
         for nic, ipc, _, tnic, tip in pr:
             s.append(Step("ip-service-target" + sfx(nic, ipc), "set-ip", dict(tnic, vm=tgt, ip=ipc["private_ip"]),
                           "set-ip", dict(tnic, vm=tgt, ip=tip)))
+        if secondary:
+            s.append(Step("start-target-vm", "vm-start", {"vm": tgt}, "vm-deallocate", {"vm": tgt}))
         s += [Step("start-target", "mount-start", on_tgt, "stop-unmount", on_tgt),
               Step("health", "health", {"vm": tgt})]
         return s

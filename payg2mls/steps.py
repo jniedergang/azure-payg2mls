@@ -161,6 +161,20 @@ class Executor:
             return
         self._ipc(a, "--private-ip-address", a["ip"], "--set", "privateIPAllocationMethod=Static")
 
+    def _power(self, vm):
+        return (self.az.json("vm", "show", "-g", self.rg, "-n", vm, "-d") or {}).get("powerState") if self._reading() else None
+
+    def _vm_deallocate(self, a):
+        # needed before changing the address of a secondary NIC (SecondaryNetworkInterfaceInUseCannotChangePrivateIPAddress)
+        if self._power(a["vm"]) == "VM deallocated":
+            return
+        self.az.write("vm", "deallocate", "-g", self.rg, "-n", a["vm"])
+
+    def _vm_start(self, a):
+        if self._power(a["vm"]) == "VM running":
+            return
+        self.az.write("vm", "start", "-g", self.rg, "-n", a["vm"])
+
     def _move_public_ip(self, a):
         src, dst = self._ipconfig(a["src"]), self._ipconfig(a["dst"])
 

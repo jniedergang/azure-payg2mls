@@ -110,7 +110,7 @@ The URL carries a random session token: keep it private. Nothing listens beyond 
 
 ## Several NICs or IP addresses
 
-A VM with several NICs, or several IP configurations on a NIC, is migrated with the same layout. `create-target` gives the target the same NICs (subnet, NSG, accelerated networking) and IP configurations (subnet, application security groups); `--adopt` checks that the adopted VM has that layout. The cutover moves every address, public IP and pool membership to the matching target IP configuration. On the direct-IP path, `--park-ip` takes one parking address per IP configuration, comma-separated, in the order of the Network table of the assessment report (primary first).
+A VM with several NICs, or several IP configurations on a NIC, is migrated with the same layout. `create-target` gives the target the same NICs (subnet, NSG, accelerated networking) and IP configurations (subnet, application security groups); `--adopt` checks that the adopted VM has that layout. The cutover moves every address, public IP and pool membership to the matching target IP configuration. On the direct-IP path, `--park-ip` takes one parking address per IP configuration, comma-separated, in the order of the Network table of the assessment report (primary first). With several NICs the direct-IP path deallocates both VMs while the addresses change, so the outage is longer.
 
 Azure gives only the primary address of each NIC by DHCP. Secondary IP configurations must be brought up inside the guest, on the target as on the source: [docs/examples/guest-multi-ip.sh](docs/examples/guest-multi-ip.sh) does it with `nm-cloud-setup` and can be passed as `--register-script`. The assessment warns about it.
 

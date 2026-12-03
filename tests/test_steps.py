@@ -43,6 +43,17 @@ class ExecutorTest(unittest.TestCase):
         self.assertIn("10.0.0.40", c)
         self.assertIn("Static", " ".join(c))
 
+    def test_vm_power_steps_skip_when_already_in_state(self):
+        x = self.ex([ok("vm show", {"powerState": "VM running"}), ok("vm deallocate", {}),
+                     ok("vm show", {"powerState": "VM deallocated"}),
+                     ok("vm show", {"powerState": "VM deallocated"}), ok("vm start", {}),
+                     ok("vm show", {"powerState": "VM running"})])
+        x.do("vm-deallocate", {"vm": "app1"})
+        x.do("vm-deallocate", {"vm": "app1"})
+        x.do("vm-start", {"vm": "app1"})
+        x.do("vm-start", {"vm": "app1"})
+        self.assertEqual([w for c in self.r.calls for w in ("deallocate", "start") if w in c], ["deallocate", "start"])
+
     def test_set_ip_skips_when_already_set(self):
         self.ex([ok("nic show", nic("10.0.0.40", "Static"))]).do("set-ip", dict(NICA, vm="v", ip="10.0.0.40"))
         self.assertEqual(self.writes(), [])

@@ -38,12 +38,15 @@ def _ids(items):
 
 
 def layout(nics):
-    """[(nic, ipconfig)] in a canonical order shared by the source and the target: primary
-    NIC first, then the others by name; on each NIC the primary IP configuration first, then
-    the others by name. Facts recorded before the primary flags existed keep their order."""
-    def ordered(items):
-        return sorted(items, key=lambda x: (not x.get("primary", False), x["name"])) if any("primary" in x for x in items) else list(items)
-    return [(n, c) for n in ordered(nics) for c in ordered(n["ipconfigs"])]
+    """(nic, ipconfig) pairs in canonical order. NICs: primary first, then in the order of the
+    VM's NIC list, which is the order the guest names them (eth1, eth2...). IP configurations
+    of a NIC: primary first, then by name (they all live on the same guest interface)."""
+    def ordered(items, by_name):
+        if not any("primary" in x for x in items):
+            return list(items)
+        key = (lambda x: (not x.get("primary", False), x["name"])) if by_name else (lambda x: not x.get("primary", False))
+        return sorted(items, key=key)  # stable: equal keys keep the list order
+    return [(n, c) for n in ordered(nics, False) for c in ordered(n["ipconfigs"], True)]
 
 
 def collect(az, rg, name):

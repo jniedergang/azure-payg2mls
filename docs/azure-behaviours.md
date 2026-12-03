@@ -51,6 +51,16 @@ Alternatively, an MLS VM created by the customer's own process can be used with 
 
 Switching an IP configuration from `Static` to `Dynamic` keeps the current address. The address is freed only when another address is assigned. Assigning it to another NIC meanwhile fails with `PrivateIPAddressIsAllocated`. So the source first gets a parking static IP (`--park-ip`).
 
+## The address of a secondary NIC cannot change while the VM runs
+
+Changing the private IP of the primary NIC of a running VM reboots it (see above), but on a secondary NIC Azure refuses: `SecondaryNetworkInterfaceInUseCannotChangePrivateIPAddress: Cannot change private IP address of network interface ... while it is in use as a secondary network interface.` Met on the bench on 2026-12-03 at the parking step of a two-NIC source; a secondary IP configuration of the primary NIC was changed without trouble. With several NICs, the direct-IP path therefore deallocates the source (already out of service) and the target before the address changes, and starts the target afterwards.
+
+## Secondary addresses are not configured in the guest
+
+Azure gives each NIC its primary address by DHCP and nothing more: a secondary IP configuration exists only in Azure until the guest adds the address. On EL, `nm-cloud-setup` (package `NetworkManager-cloud-setup`, `NM_CLOUD_SETUP_AZURE=yes`) reads the addresses from the instance metadata, adds them and installs policy routing so that replies leave through the NIC that owns the address. `docs/examples/guest-multi-ip.sh` sets it up; the target needs it as much as the source.
+
+Measured on the bench (2026-12-03, RHEL 9, a primary NIC with two addresses in one subnet, a second NIC in another subnet): from a client in the first subnet, both addresses of the primary NIC answer, the address of the second NIC does not. nm-cloud-setup adds a rule `lookup main suppress_prefixlength 0` before its per-address tables, so a reply to an on-link destination of the main table (the first subnet, on eth0) leaves through eth0 with the second NIC's source address, and Azure drops it. A client in another subnet should be answered through the per-address table of the second NIC (not measured). payg2mls does not change guest routing: it checks that the target answers on the same addresses as the source.
+
 ## `run-command` output is truncated at about 4 KB
 
 `az vm run-command invoke` returns at most about 4 KB of output. The guest inventory is larger, so it goes through a temporary blob: the guest uploads it with a short-lived SAS URL, then payg2mls downloads it. The staging storage account carries the tag `purpose=payg2mls`, is created after confirmation, and can be deleted after the migration.

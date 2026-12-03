@@ -127,14 +127,30 @@ TARGET_MULTI = {"name": "app1-mls", "nic_id": "/x/t1", "nic_name": "t1", "nic_rg
                           {"src_nic": "nicb", "src_ipconfig": "ipc3", "nic_rg": "rg", "nic": "t2", "ipconfig": "ipc3", "private_ip": "10.0.1.42"}]}
 
 
+def by_kind(steps, name):
+    return next(x for x in steps if x.name == name)
+
+
 class MultiPlanTest(unittest.TestCase):
+    def test_one_nic_with_two_ip_configurations_needs_no_deallocation(self):
+        f = facts_multi()
+        f["nics"] = [n for n in f["nics"] if n["name"] == "nica"]
+        t = dict(TARGET_MULTI, pairs=TARGET_MULTI["pairs"][:2])
+        names = [x.name for x in cutover_steps(f, t, ["httpd"], "10.0.0.40,10.0.0.39", "direct-ip")]
+        self.assertNotIn("deallocate-source", names)
+        self.assertNotIn("start-target-vm", names)
+
     def test_direct_ip_moves_every_ip_configuration(self):
         s = cutover_steps(facts_multi(), TARGET_MULTI, ["httpd"], "10.0.0.40,10.0.0.39,10.0.1.40", "direct-ip")
         names = [x.name for x in s]
+        # nicb is a secondary NIC: Azure refuses to change its address while the VM runs
         self.assertEqual(names, ["stop-source", "detach:d1", "attach:d1", "public-ip:nicb/ipc3",
+                                 "deallocate-source", "deallocate-target",
                                  "ip-park-source:nica/ipc1", "ip-park-source:nica/ipc2", "ip-park-source:nicb/ipc3",
                                  "ip-service-target:nica/ipc1", "ip-service-target:nica/ipc2", "ip-service-target:nicb/ipc3",
-                                 "start-target", "health"])
+                                 "start-target-vm", "start-target", "health"])
+        self.assertEqual((by_kind(s, "deallocate-source").kind, by_kind(s, "deallocate-source").undo_kind), ("vm-deallocate", "vm-start"))
+        self.assertEqual(by_kind(s, "start-target-vm").args, {"vm": "app1-mls"})
         by = {x.name: x for x in s}
         self.assertEqual((by["ip-park-source:nica/ipc2"].args["ipconfig"], by["ip-park-source:nica/ipc2"].args["ip"]), ("ipc2", "10.0.0.39"))
         svc = by["ip-service-target:nicb/ipc3"]
