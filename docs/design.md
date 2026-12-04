@@ -6,12 +6,12 @@ Date: 2026-12-02. Status: approved; v1 implemented and run end to end on Azure (
 
 An Azure VM deployed from a Red Hat-published RHEL pay-as-you-go (PAYG) Marketplace image carries a Red Hat software meter. Converting the guest OS to SUSE Multi-Linux Support (MLS, formerly SUSE Liberty Linux) does not stop that meter:
 
-- Azure ties the meter to the OS disk, not to the running OS. The VM keeps `imageReference RedHat/RHEL/...` in ARM and in the instance metadata service (IMDS) even after an OS disk swap, but Cost Management stops billing the Red Hat meter once the OS disk is swapped for a disk without a Marketplace plan (measured on a test bench, 2026-12-02 and 03; under verification).
+- Azure ties the meter to the OS disk, not to the running OS. The VM keeps `imageReference RedHat/RHEL/...` in ARM and in the instance metadata service (IMDS) even after an OS disk swap, but Cost Management stops billing the Red Hat meter once the OS disk is swapped for a disk without a Marketplace plan (measured on a test bench over a full day, 2026-12-02 and 03). A disk copied from the RHEL disk keeps the meter: the entitlement follows the disk and its copies.
 - `licenseType=SLES_BYOS` on a RHEL-origin VM is accepted by the API and ignored for billing (Microsoft AHB FAQ, confirmed by customer tests).
 - `licenseType=RHEL_BYOS` stops the meter, but it declares a Red Hat Cloud Access subscription. No agreement allows using it for a VM that runs MLS.
 - Swapping in an OS disk created from the MLS catalogue image is rejected (`VMMarketplaceInvalidInput ... requires Plan information`), because that image carries a Marketplace plan.
 
-The path payg2mls v1 automates is to run the workload on a new VM deployed from the MLS BYOS catalogue image (`susellc:suse-mls-{8,9,10}-byos:gen2`) and move the data and the network identity to it (blue/green). A disk-swap mode (keep the VM, swap its OS disk for a prepared disk without a plan) is planned once the measurement is confirmed. A test bench measured 95 s to 139 s of client-visible downtime for a single VM with a static private IP.
+The path payg2mls v1 automates is to run the workload on a new VM deployed from the MLS BYOS catalogue image (`susellc:suse-mls-{8,9,10}-byos:gen2`) and move the data and the network identity to it (blue/green). A disk-swap mode (keep the VM, swap its OS disk for a prepared disk built from an image without a plan) is planned. A test bench measured 95 s to 139 s of client-visible downtime for a single VM with a static private IP.
 
 payg2mls makes that path repeatable, safe and documented.
 
